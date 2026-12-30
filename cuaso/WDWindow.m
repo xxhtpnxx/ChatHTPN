@@ -8,7 +8,24 @@
 static NSString *const kMarker = @"/var/mobile/Library/Preferences/ChatHTPNCuaSo.dang-mo";
 static const CGFloat kBar = 42;
 
+// Lúc đầy màn, thanh này trong suốt nằm hai bên Dynamic Island: chỉ các nút nhận chạm, chỗ khác để app nhận.
+@interface WDBar : UIView
+@property (nonatomic) BOOL onlyButtons;
+@end
+@implementation WDBar
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
+    if (!self.onlyButtons) return [super pointInside:point withEvent:event];
+    for (UIView *view in self.subviews) if ([view isKindOfClass:UIButton.class] && CGRectContainsPoint(view.frame, point)) return YES;
+    return NO;
+}
+@end
+
 @implementation WDWindow {
+    WDBar *_bar;
+    UIView *_grip;
+    NSArray<UIButton *> *_buttons;
+    NSString *_behind;          // app phía sau lúc mở khung
+    int _moved;
     WDDock *_dock;
     NSString *_app;
     UIWindow *_window;
@@ -92,13 +109,10 @@ static BOOL WDLocked(void) {
 
 #pragma mark Cửa sổ
 
-- (UIButton *)button:(NSString *)symbol label:(NSString *)label action:(SEL)action x:(CGFloat)x {
+- (UIButton *)button:(NSString *)symbol label:(NSString *)label action:(SEL)action {
     UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
     [button setImage:[UIImage systemImageNamed:symbol withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:16 weight:UIImageSymbolWeightSemibold]] forState:UIControlStateNormal];
-    button.tintColor = UIColor.whiteColor;
     button.accessibilityLabel = label;
-    button.frame = CGRectMake(x, 0, 44, kBar);
-    button.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
     [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
     return button;
 }
@@ -113,24 +127,6 @@ static BOOL WDLocked(void) {
     _card.layer.cornerCurve = kCACornerCurveContinuous;
     _card.clipsToBounds = YES;
     [root addSubview:_card];
-
-    UIView *bar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 300, kBar)];
-    bar.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    [bar addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(windowDragged:)]];
-    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(16, 0, 170, kBar)];
-    _title = title;
-    title.textColor = UIColor.whiteColor;
-    title.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
-    [bar addSubview:title];
-    [bar addSubview:[self button:@"minus" label:@"Thu gọn" action:@selector(minimize) x:300 - 134]];
-    [bar addSubview:[self button:@"arrow.up.left.and.arrow.down.right" label:@"Phóng to hoặc về nửa màn" action:@selector(resize) x:300 - 90]];
-    [bar addSubview:[self button:@"xmark" label:@"Đóng" action:@selector(closeTapped) x:300 - 46]];
-    UIView *grip = [[UIView alloc] initWithFrame:CGRectMake(131, 5, 38, 4)];
-    grip.backgroundColor = [UIColor colorWithWhite:0.5 alpha:1];
-    grip.layer.cornerRadius = 2;
-    grip.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin;
-    [bar addSubview:grip];
-    [_card addSubview:bar];
 
     _clip = [UIView new];
     _clip.clipsToBounds = YES;
@@ -148,13 +144,30 @@ static BOOL WDLocked(void) {
     _message.font = [UIFont systemFontOfSize:15];
     _message.textColor = UIColor.darkGrayColor;
     [_clip addSubview:_message];
+
+    _bar = [WDBar new];
+    [_bar addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(windowDragged:)]];
+    _title = [UILabel new];
+    _title.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+    [_bar addSubview:_title];
+    _grip = [UIView new];
+    _grip.backgroundColor = [UIColor colorWithWhite:0.5 alpha:1];
+    _grip.layer.cornerRadius = 2;
+    [_bar addSubview:_grip];
+    _buttons = @[
+        [self button:@"minus" label:@"Thu gọn" action:@selector(minimize)],
+        [self button:@"arrow.up.left.and.arrow.down.right" label:@"Đổi đầy màn hoặc nửa màn" action:@selector(resize)],
+        [self button:@"xmark" label:@"Đóng" action:@selector(closeTapped)],
+    ];
+    for (UIButton *button in _buttons) [_bar addSubview:button];
+    [_card addSubview:_bar];
 }
 
 // Phần trống dành cho tai thỏ/Dynamic Island, trong khung thì không cần.
 - (CGFloat)crop {
     CGFloat top = 0;
     for (UIWindow *window in _window.windowScene.windows) if (window != _window) top = MAX(top, window.safeAreaInsets.top);
-    return MAX(0, MIN(top, 62) - 10);
+    return MAX(0, MIN(top, 62) - 10);      // chỉ dùng khi nửa màn
 }
 
 - (CGFloat)halfHeight { return round(UIScreen.mainScreen.bounds.size.height * 0.5); }
@@ -165,29 +178,51 @@ static BOOL WDLocked(void) {
 }
 
 // Nửa màn: app được cấp đúng chỗ đang thấy nên chữ to bình thường.
-// Đang gõ hoặc phóng to: app dùng cả màn hình như thường để bàn phím nằm đúng chỗ, chỉ ép thấp lại khoảng 5% cho thanh tiêu đề.
+// Đầy màn (và lúc đang gõ): app dùng cả màn hình như mở bình thường, nút nằm hai bên Dynamic Island.
 - (void)layout {
     CGSize screen = UIScreen.mainScreen.bounds.size;
-    CGFloat crop = self.crop;
-    BOOL tall = _big || _typing;
-    CGFloat top = tall ? 50 : self.halfTop;
-    CGFloat height = tall ? screen.height - top : self.halfHeight;
-    CGFloat shown = height - kBar;
+    BOOL full = self.full;
+    CGFloat crop = full ? 0 : self.crop, bar = full ? 0 : kBar;
+    CGFloat height = full ? screen.height : self.halfHeight, shown = height - bar;
     // 22: bớt phần trống dành cho vạch vuốt ở đáy, khung giữa màn hình không cần.
-    CGSize app = CGSizeMake(screen.width, tall ? screen.height : shown + crop + 22);
-    CGFloat squeeze = tall ? shown / (app.height - crop) : 1;
-    _window.frame = CGRectMake(0, top, screen.width, height);
+    CGSize app = CGSizeMake(screen.width, full ? screen.height : shown + crop + 22);
+    _window.frame = CGRectMake(0, full ? 0 : self.halfTop, screen.width, height);
     _card.frame = CGRectMake(0, 0, screen.width, height);
-    _card.layer.maskedCorners = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner | (tall ? 0 : kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner);
-    _clip.frame = CGRectMake(0, kBar, screen.width, shown);
-    _canvas.transform = CGAffineTransformIdentity;
+    _card.layer.cornerRadius = full ? 0 : 20;
+    _clip.frame = CGRectMake(0, bar, screen.width, shown);
     _canvas.bounds = CGRectMake(0, 0, app.width, app.height);
-    _canvas.layer.position = CGPointMake(0, -crop * squeeze);
-    _canvas.transform = CGAffineTransformMakeScale(1, squeeze);
+    _canvas.layer.position = CGPointMake(0, -crop);
     for (UIView *view in _canvas.subviews) view.frame = [self frameFor:view];
     _spinner.center = CGPointMake(screen.width / 2, shown / 2);
     _message.frame = CGRectInset(_clip.bounds, 24, 16);
+
+    _bar.onlyButtons = full;
+    _grip.hidden = full;
+    if (full) {
+        // Dynamic Island rộng khoảng 126, nằm giữa.
+        CGFloat side = screen.width / 2 + 70, step = (screen.width - 24 - side) / 3;
+        _bar.frame = CGRectMake(0, 8, screen.width, 44);
+        _title.frame = CGRectMake(40, 0, screen.width / 2 - 70 - 40, 44);
+        for (NSUInteger i = 0; i < 3; i++) _buttons[i].frame = CGRectMake(side + step * i, 0, step, 44);
+    } else {
+        _bar.frame = CGRectMake(0, 0, screen.width, kBar);
+        _title.frame = CGRectMake(16, 0, 160, kBar);
+        _grip.frame = CGRectMake(screen.width / 2 - 19, 5, 38, 4);
+        for (NSUInteger i = 0; i < 3; i++) _buttons[i].frame = CGRectMake(screen.width - 134 + 44 * i, 0, 44, kBar);
+    }
+    [self updateTint];
     _host.size = app;
+}
+
+- (BOOL)full { return _big || _typing; }
+
+// Đầy màn thì nền là màu của chính app, nên màu nút phải theo app.
+- (void)updateTint {
+    BOOL light = !self.full || (_host.appView && _host.wantsLightIcons);
+    UIColor *color = light ? UIColor.whiteColor : UIColor.blackColor;
+    if ([_title.textColor isEqual:color]) return;
+    _title.textColor = color;
+    for (UIButton *button in _buttons) button.tintColor = color;
 }
 
 // Bàn phím vẽ theo cả màn hình, không theo cỡ của app.
@@ -210,6 +245,7 @@ static BOOL WDLocked(void) {
         return;
     }
     NSString *name = WDAppName(_app) ?: _app;
+    _big = WDNumber(@"openSize", 0) == 0;
     _title.text = name;
     _message.text = nil;
     [self layout];
@@ -218,6 +254,8 @@ static BOOL WDLocked(void) {
         [self showMessage:[NSString stringWithFormat:@"%@ đang mở toàn màn hình.\n\nBạn sang app khác hoặc về màn hình chính rồi mở lại cửa sổ này.", name]];
         return;
     }
+    _behind = front;
+    _moved = 0;
     WDLog(@"Mở %@, app phía sau: %@", _app, front ?: @"màn hình chính");
     [NSData.data writeToFile:kMarker atomically:YES];
     [_spinner startAnimating];
@@ -263,6 +301,7 @@ static BOOL WDLocked(void) {
         if (view.superview != _canvas) [_canvas addSubview:view];
     }
     if (keyboard) [_canvas bringSubviewToFront:keyboard];
+    [self updateTint];
     [self makeRoomForKeyboard:keyboard != nil];
     WDLog(@"Đã đặt vào khung: app=%d, bàn phím=%d, cỡ khung=%@", app != nil, keyboard != nil, NSStringFromCGSize(_clip.bounds.size));
 }
@@ -292,10 +331,26 @@ static BOOL WDLocked(void) {
 
 // Người dùng mở chính app đó toàn màn hình trong lúc cửa sổ đang mở: nhường lại ngay.
 - (void)watchFront {
-    if (!_host || ![WDFrontmostApp() isEqualToString:_app]) return;
-    WDLog(@"App được mở toàn màn hình, đóng cửa sổ");
-    [self close:YES];
-    [self refresh];
+    if (!_host) return;
+    NSString *front = WDFrontmostApp();
+    if ([front isEqualToString:_app]) {
+        WDLog(@"App được mở toàn màn hình, đóng cửa sổ");
+        [self close:YES];
+        [self refresh];
+        return;
+    }
+    if (_minimized) return;
+    [self updateTint];
+    // Khung che hết màn hình mà người dùng vuốt về màn hình chính hoặc mở app khác: thu gọn để thấy được.
+    if (front == _behind || [front isEqualToString:_behind]) {
+        _moved = 0;
+    } else if (!_big) {
+        _behind = front;
+    } else if (++_moved >= 2) {
+        WDLog(@"App phía sau đổi từ %@ sang %@, thu gọn", _behind, front);
+        _behind = front;
+        [self minimize];
+    }
 }
 
 - (void)cleanUp {
@@ -336,6 +391,8 @@ static BOOL WDLocked(void) {
 
 - (void)restore {
     WDLog(@"Mở lại từ thu gọn");
+    _behind = WDFrontmostApp();
+    _moved = 0;
     _minimized = NO;
     [self showWindow];
     [_host takeKeyboard:YES];
@@ -347,19 +404,13 @@ static BOOL WDLocked(void) {
     [self animateLayout];
 }
 
-// Kéo thanh tiêu đề để đưa khung lên xuống. Đang phóng to mà kéo xuống thì về nửa màn.
+// Nửa màn: kéo thanh tiêu đề để đưa khung lên xuống.
 - (void)windowDragged:(UIPanGestureRecognizer *)pan {
-    if (_typing) return;
+    if (_typing || _big) return;
     CGFloat y = [_window convertPoint:[pan locationInView:_window] toCoordinateSpace:UIScreen.mainScreen.coordinateSpace].y;
     if (pan.state == UIGestureRecognizerStateBegan) {
         _dragFrom = y;
         _dragTop = _window.frame.origin.y;
-    }
-    if (_big) {
-        if (pan.state != UIGestureRecognizerStateEnded || y - _dragFrom < 60) return;
-        _big = NO;
-        [self animateLayout];
-        return;
     }
     _top = (_dragTop + y - _dragFrom) / UIScreen.mainScreen.bounds.size.height;
     CGRect frame = _window.frame;

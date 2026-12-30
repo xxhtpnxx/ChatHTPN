@@ -144,6 +144,16 @@ static BOOL WDUpdateScene(id scene, BOOL foreground, CGSize size) {
     @try { WDUpdateScene(_scene, YES, size); } @catch (NSException *exception) { WDLog(@"Đổi cỡ lỗi: %@", exception); }
 }
 
+- (BOOL)wantsLightIcons {
+    id settings = WDGet(_scene, @"clientSettings");
+    SEL style = NSSelectorFromString(@"statusBarStyle");
+    NSMethodSignature *signature = [settings respondsToSelector:style] ? [settings methodSignatureForSelector:style] : nil;
+    NSInteger value = signature && signature.methodReturnType[0] == 'q' ? ((NSInteger (*)(id, SEL))objc_msgSend)(settings, style) : UIStatusBarStyleDefault;
+    if (value == UIStatusBarStyleLightContent) return YES;
+    if (value == UIStatusBarStyleDarkContent) return NO;
+    return UIScreen.mainScreen.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+}
+
 - (void)start {
     if (_running) return;
     _running = YES;

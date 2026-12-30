@@ -9,6 +9,7 @@
 @property (nonatomic, copy) void (^onChange)(void);         // appView hoặc keyboardView đổi
 @property (nonatomic, copy) void (^onEnd)(NSString *reason);     // app thoát, hoặc không mở được
 - (instancetype)initWithBundleID:(NSString *)bundleID;
+- (BOOL)wantsLightIcons;        // app đang muốn chữ trắng trên thanh trạng thái
 - (void)start;
 // Bàn phím thuộc về app trong khung (YES) hay trả lại app phía sau (NO).
 - (void)takeKeyboard:(BOOL)take;
