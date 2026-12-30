@@ -109,11 +109,51 @@ void CHOpenApp(NSString *bundleID) {
     }
 }
 
+void CHWakeApp(NSString *bundleID) {
+    void *handle = dlopen("/System/Library/PrivateFrameworks/FrontBoardServices.framework/FrontBoardServices", RTLD_LAZY);
+    NSString *const __unsafe_unretained *key = handle ? (NSString *const __unsafe_unretained *)dlsym(handle, "FBSOpenApplicationOptionKeyActivateSuspended") : NULL;
+    id service = CHGet((id)objc_getClass("FBSSystemService"), @"sharedService");
+    SEL open = NSSelectorFromString(@"openApplication:options:withResult:");
+    if (!key || !*key || ![service respondsToSelector:open] || [service methodSignatureForSelector:open].numberOfArguments != 5) {
+        CHLog(@"THIẾU: không đánh thức được app ở nền");
+        return;
+    }
+    void (^result)(NSError *) = ^(NSError *error) { if (error) CHLog(@"Đánh thức %@ lỗi: %@", bundleID, error); };
+    ((void (*)(id, SEL, id, id, id))objc_msgSend)(service, open, bundleID, @{*key: @YES}, result);
+}
+
+// CFUserNotification có trên iOS nhưng không có trong SDK, nên tìm lúc chạy. Cách làm lấy từ CopyHTPN (MVTextPrompt).
+void CHAskText(NSString *title, NSString *text, void (^completion)(NSString *)) {
+    CFTypeRef (*create)(CFAllocatorRef, CFTimeInterval, CFOptionFlags, SInt32 *, CFDictionaryRef) = dlsym(RTLD_DEFAULT, "CFUserNotificationCreate");
+    SInt32 (*receive)(CFTypeRef, CFTimeInterval, CFOptionFlags *) = dlsym(RTLD_DEFAULT, "CFUserNotificationReceiveResponse");
+    CFStringRef (*value)(CFTypeRef, CFStringRef, CFIndex) = dlsym(RTLD_DEFAULT, "CFUserNotificationGetResponseValue");
+    if (!create || !receive || !value) {
+        CHLog(@"THIẾU: không có ô nhập hệ thống");
+        completion(nil);
+        return;
+    }
+    NSDictionary *info = @{@"AlertHeader": title ?: @"", @"DefaultButtonTitle": @"Gửi", @"AlternateButtonTitle": @"Huỷ",
+                           @"TextFieldTitles": @[@"Nhập tin nhắn"], @"TextFieldValues": @[text ?: @""]};
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        SInt32 error = 0;
+        CFTypeRef note = create(kCFAllocatorDefault, 0, 0, &error, (__bridge CFDictionaryRef)info);
+        NSString *typed = nil;
+        if (note && error == 0) {
+            CFOptionFlags flags = 3;
+            receive(note, 0, &flags);       // đợi tới khi bấm nút
+            CFStringRef found = (flags & 3) == 0 ? value(note, CFSTR("TextFieldValues"), 0) : NULL;
+            typed = found ? [(__bridge NSString *)found copy] : nil;
+        }
+        if (note) CFRelease(note);
+        dispatch_async(dispatch_get_main_queue(), ^{ completion(typed); });
+    });
+}
+
 #pragma mark - Cài đặt
 
 static BOOL sEnabled = YES;
 static CGFloat sSize = 58;
-static NSInteger sTheme = 0;
+static NSInteger sTheme = 3;
 static NSSet<NSString *> *sApps;
 static BOOL sHistory = YES, sUsers = YES, sGroups = YES, sNewGroupsOff = NO;
 static NSDictionary *sRules;
@@ -137,7 +177,7 @@ static NSMutableDictionary<NSString *, NSDictionary *> *sChats;
     sSize = [size isKindOfClass:NSNumber.class] ? MIN(MAX([size doubleValue], 44), 76) : 58;
 
     id theme = [self valueFor:@"theme"];
-    sTheme = [theme respondsToSelector:@selector(integerValue)] ? MIN(MAX([theme integerValue], 0), 2) : 0;
+    sTheme = [theme respondsToSelector:@selector(integerValue)] ? MIN(MAX([theme integerValue], 0), 3) : 3;
 
     sHistory = [self flag:@"history" fallback:YES];
     sUsers = [self flag:@"users" fallback:YES];

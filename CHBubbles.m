@@ -9,12 +9,17 @@
 
 typedef struct { uint32_t card, header, headerText, headerSub, text, sub, incoming, mine, mineText, line, field, accent; BOOL dark; } CHTheme;
 
+static NSString *sThemeApp;      // app của chat đang mở, cho kiểu "Như app"
+
 static CHTheme CHCurrentTheme(void) {
     static const CHTheme themes[] = {
         {0x1C1C20, 0x26262B, 0xF4F4F6, 0xA2A2AB, 0xF4F4F6, 0xA2A2AB, 0x34343B, 0x2F7DF6, 0xFFFFFF, 0x38383F, 0x2A2A30, 0x2F7DF6, YES},
         {0xFFFFFF, 0x0B6EF0, 0xFFFFFF, 0xE2EEFF, 0x14171C, 0x5C6570, 0xEEF1F5, 0xD8EBFF, 0x0C2F57, 0xE1E5EA, 0xEEF1F5, 0x2F7DF6, NO},
         {0x0D0D10, 0x0D0D10, 0xF6F5FA, 0xA29FB0, 0xF6F5FA, 0xA29FB0, 0x26242E, 0x7A4DF3, 0xFFFFFF, 0x26242E, 0x26242E, 0x7A4DF3, YES},
     };
+    static const CHTheme zalo = {0xE2E9F1, 0x0A84FF, 0xFFFFFF, 0xDCEEFF, 0x111418, 0x5C6570, 0xFFFFFF, 0xCFF0FF, 0x111418, 0xCBD5E0, 0xFFFFFF, 0x0A7CFF, NO};
+    static const CHTheme messenger = {0xFFFFFF, 0xFFFFFF, 0x050505, 0x65676B, 0x050505, 0x65676B, 0xF0F2F5, 0x2E6BF6, 0xFFFFFF, 0xE4E6EB, 0xF0F2F5, 0x2E6BF6, NO};
+    if (CHPrefs.theme == 3) return [sThemeApp isEqualToString:@"vn.com.vng.zingalo"] ? zalo : messenger;
     return themes[CHPrefs.theme];
 }
 
@@ -122,13 +127,15 @@ static UIColor *CHColor(uint32_t rgb) {
 #pragma mark - Ô tin nhắn
 
 @interface CHMessageCell : UITableViewCell
-- (void)showMessage:(CHMessage *)message after:(CHMessage *)previous;
+- (void)showMessage:(CHMessage *)message after:(CHMessage *)previous in:(CHChat *)chat;
 @end
 
 @implementation CHMessageCell {
     UIView *_bubble;
     UILabel *_sender, *_text, *_time;
-    NSLayoutConstraint *_left, *_right, *_timeHeight, *_gap;
+    UIImageView *_face, *_picture;
+    NSLayoutConstraint *_left, *_right, *_timeHeight, *_gap, *_pictureWidth, *_pictureHeight;
+    NSArray<NSLayoutConstraint *> *_padding;
 }
 
 - (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)identifier {
@@ -146,36 +153,56 @@ static UIColor *CHColor(uint32_t rgb) {
         _text = [UILabel new];
         _text.font = [UIFont systemFontOfSize:16];
         _text.numberOfLines = 0;
-        UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[_sender, _text]];
+        _face = [UIImageView new];
+        _face.contentMode = UIViewContentModeScaleAspectFill;
+        _face.clipsToBounds = YES;
+        _face.layer.cornerRadius = 15;
+        _picture = [UIImageView new];
+        _picture.contentMode = UIViewContentModeScaleAspectFit;
+        _picture.clipsToBounds = YES;
+        _picture.layer.cornerRadius = 14;
+        UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[_sender, _picture, _text]];
         stack.axis = UILayoutConstraintAxisVertical;
         stack.spacing = 2;
-        for (UIView *view in @[_time, _bubble, stack]) view.translatesAutoresizingMaskIntoConstraints = NO;
+        stack.alignment = UIStackViewAlignmentLeading;
+        for (UIView *view in @[_time, _bubble, stack, _face]) view.translatesAutoresizingMaskIntoConstraints = NO;
         UIView *box = self.contentView;
         [box addSubview:_time];
         [box addSubview:_bubble];
+        [box addSubview:_face];
         [_bubble addSubview:stack];
-        _left = [_bubble.leadingAnchor constraintEqualToAnchor:box.leadingAnchor constant:12];
+        _left = [_bubble.leadingAnchor constraintEqualToAnchor:box.leadingAnchor constant:48];
         _right = [_bubble.trailingAnchor constraintEqualToAnchor:box.trailingAnchor constant:-12];
         _timeHeight = [_time.heightAnchor constraintEqualToConstant:0];
         _gap = [_bubble.topAnchor constraintEqualToAnchor:_time.bottomAnchor constant:2];
         NSLayoutConstraint *bottom = [_bubble.bottomAnchor constraintEqualToAnchor:box.bottomAnchor constant:-2];
         bottom.priority = 999;
+        _pictureWidth = [_picture.widthAnchor constraintEqualToConstant:1];
+        _pictureHeight = [_picture.heightAnchor constraintEqualToConstant:1];
+        _pictureHeight.priority = 998;
+        _padding = @[
+            [stack.leadingAnchor constraintEqualToAnchor:_bubble.leadingAnchor constant:13],
+            [_bubble.trailingAnchor constraintEqualToAnchor:stack.trailingAnchor constant:13],
+            [stack.topAnchor constraintEqualToAnchor:_bubble.topAnchor constant:9],
+            [_bubble.bottomAnchor constraintEqualToAnchor:stack.bottomAnchor constant:9]];
+        [NSLayoutConstraint activateConstraints:_padding];
         [NSLayoutConstraint activateConstraints:@[
+            [_face.leadingAnchor constraintEqualToAnchor:box.leadingAnchor constant:10],
+            [_face.topAnchor constraintEqualToAnchor:_bubble.topAnchor],
+            [_face.widthAnchor constraintEqualToConstant:30],
+            [_face.heightAnchor constraintEqualToConstant:30],
+            _pictureWidth, _pictureHeight,
             [_time.topAnchor constraintEqualToAnchor:box.topAnchor],
             [_time.leadingAnchor constraintEqualToAnchor:box.leadingAnchor],
             [_time.trailingAnchor constraintEqualToAnchor:box.trailingAnchor],
             _timeHeight, _gap, bottom,
-            [_bubble.widthAnchor constraintLessThanOrEqualToAnchor:box.widthAnchor multiplier:0.76],
-            [stack.leadingAnchor constraintEqualToAnchor:_bubble.leadingAnchor constant:13],
-            [stack.trailingAnchor constraintEqualToAnchor:_bubble.trailingAnchor constant:-13],
-            [stack.topAnchor constraintEqualToAnchor:_bubble.topAnchor constant:9],
-            [stack.bottomAnchor constraintEqualToAnchor:_bubble.bottomAnchor constant:-9]
+            [_bubble.widthAnchor constraintLessThanOrEqualToAnchor:box.widthAnchor multiplier:0.76]
         ]];
     }
     return self;
 }
 
-- (void)showMessage:(CHMessage *)message after:(CHMessage *)previous {
+- (void)showMessage:(CHMessage *)message after:(CHMessage *)previous in:(CHChat *)chat {
     static NSDateFormatter *today, *older;
     if (!today) {
         today = [NSDateFormatter new];
@@ -197,8 +224,26 @@ static UIColor *CHColor(uint32_t rgb) {
     _sender.hidden = message.sender == nil || sameSender;
     _sender.textColor = CHColor(theme.sub);
     _text.text = message.text;
+    UIImage *picture = message.image ?: (message.imagePath ? [UIImage imageWithContentsOfFile:message.imagePath] : nil);
+    _picture.image = picture;
+    _picture.hidden = picture == nil;
+    if (picture) {
+        // Ảnh chụp màn hình ở tỉ lệ 2x nên chia đôi là về đúng cỡ trong app.
+        CGFloat width = message.image ? 220 : picture.size.width * picture.scale / 2, height = width * picture.size.height / MAX(picture.size.width, 1);
+        CGFloat fit = MIN(1, MIN(250 / width, 340 / height));
+        _pictureWidth.constant = floor(width * fit);
+        _pictureHeight.constant = floor(height * fit);
+    } else {
+        _pictureWidth.constant = _pictureHeight.constant = 1;
+    }
+    _text.hidden = picture && (message.imagePath || [message.text hasPrefix:@"["]);
+    BOOL bare = picture && _text.hidden;
+    for (NSLayoutConstraint *item in _padding) item.constant = bare ? 0 : (item.firstAttribute == NSLayoutAttributeLeading || item.firstAttribute == NSLayoutAttributeTrailing ? 13 : 9);
+    BOOL firstOfRun = !message.mine && (showTime || !previous || previous.mine || !(sameSender || (!message.sender && !previous.sender)));
+    _face.hidden = !firstOfRun;
+    _face.image = firstOfRun ? (chat.group && message.sender ? [CHStore faceOf:message.sender app:chat.app] : chat.avatar) : nil;
     _text.textColor = CHColor(message.mine ? theme.mineText : theme.text);
-    _bubble.backgroundColor = CHColor(message.mine ? theme.mine : theme.incoming);
+    _bubble.backgroundColor = bare ? UIColor.clearColor : CHColor(message.mine ? theme.mine : theme.incoming);
     // Tắt cả hai trước để không có lúc nào bong bóng bị ép vào hai mép.
     _left.active = NO;
     _right.active = NO;
@@ -229,14 +274,14 @@ static UIColor *CHColor(uint32_t rgb) {
     UIView *_trash;
     CHHead *_head;
     CGPoint _center, _grab;
-    BOOL _placed, _open, _overTrash, _sending, _hidden;
+    BOOL _placed, _open, _overTrash, _sending, _hidden, _prompting;
 
     UIButton *_hideAll, *_closeAll;
     UIView *_tray;
     UILabel *_empty;
     NSArray<UIButton *> *_chips;
     NSInteger _filter;              // 0 tất cả, 1 cá nhân, 2 nhóm
-    UIButton *_bell, *_olderButton;
+    UIButton *_bell;
     NSString *_shown;               // chat và số tin đang hiện, để biết khi nào cần cuộn xuống cuối
     UIView *_dim, *_card, *_header, *_headerLine, *_inputLine;
     UIScrollView *_row;
@@ -353,8 +398,6 @@ static UIColor *CHColor(uint32_t rgb) {
         [chip setTitleColor:on ? UIColor.whiteColor : CHColor(theme.text) forState:UIControlStateNormal];
         chip.accessibilityTraits = UIAccessibilityTraitButton | (on ? UIAccessibilityTraitSelected : 0);
     }
-    _olderButton.backgroundColor = CHColor(theme.incoming);
-    [_olderButton setTitleColor:CHColor(theme.text) forState:UIControlStateNormal];
     _note.textColor = CHColor(theme.sub);
     _field.backgroundColor = CHColor(theme.field);
     _field.textColor = CHColor(theme.text);
@@ -407,12 +450,6 @@ static UIColor *CHColor(uint32_t rgb) {
     _closeButton = [self buttonWithSymbol:@"trash" label:@"Xoá bong bóng này" action:@selector(removeCurrent)];
 
     _bell = [self buttonWithSymbol:@"bell" label:@"Tắt bong bóng chat này" action:@selector(toggleBell)];
-    _olderButton = [UIButton buttonWithType:UIButtonTypeCustom];
-    [_olderButton setTitle:@"Xem tin cũ hơn" forState:UIControlStateNormal];
-    _olderButton.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
-    _olderButton.layer.cornerRadius = 17;
-    [_olderButton addTarget:self action:@selector(showOlder) forControlEvents:UIControlEventTouchUpInside];
-
     _table = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];
     _table.backgroundColor = UIColor.clearColor;
     _table.separatorStyle = UITableViewCellSeparatorStyleNone;
@@ -543,6 +580,7 @@ static UIColor *CHColor(uint32_t rgb) {
     _keyboard = 0;
     _filter = 0;
     _shown = nil;
+    for (CHChat *chat in CHStore.shared.chats) chat.olderLoaded = NO;     // app có thể vừa lưu thêm tin
     _current = CHStore.shared.chats.firstObject;
     _head.hidden = YES;
     _dim.hidden = _tray.hidden = _card.hidden = NO;
@@ -578,6 +616,7 @@ static UIColor *CHColor(uint32_t rgb) {
         [CHStore.shared markRead:_current];     // sẽ gọi lại refresh
         return;
     }
+    sThemeApp = _current.app;
     for (UIView *view in _row.subviews.copy) if ([view isKindOfClass:CHTile.class]) [view removeFromSuperview];
     CGFloat x = 0;
     for (CHChat *chat in CHStore.shared.chats) {
@@ -600,7 +639,10 @@ static UIColor *CHColor(uint32_t rgb) {
     [_bell setImage:[UIImage systemImageNamed:allowed ? @"bell" : @"bell.slash.fill" withConfiguration:size] forState:UIControlStateNormal];
     _bell.tintColor = allowed ? CHColor(CHCurrentTheme().headerText) : UIColor.systemOrangeColor;
     _bell.accessibilityLabel = allowed ? @"Tắt bong bóng chat này" : @"Bật lại bong bóng chat này";
-    [CHStore.shared prepareOlder:_current];
+    [CHStore.shared prepareOlder:_current];     // tin cũ đã lưu thì hiện luôn, như trong app
+    [CHStore.shared loadOlder:_current];
+    _current.olderLoaded = YES;
+    _face.image = _current.avatar;
     _face.image = _current.avatar;
     BOOL reply = _current.canReply;
     _field.hidden = _send.hidden = !reply || _remote;
@@ -612,35 +654,11 @@ static UIColor *CHColor(uint32_t rgb) {
         _note.text = !allowed ? @"Đã tắt bong bóng cho chat này. Bấm chuông để bật lại." : reply ? nil : [NSString stringWithFormat:@"%@ không cho trả lời từ thông báo này. Bấm nút mở app ở góc trên để trả lời.", CHAppName(_current.app)];
     }
     [self layoutOpen];
-    [self placeOlderButton];
     [_table reloadData];
     // Đang đọc tin cũ mà chỉ có ảnh hay số tin đổi thì đừng nhảy xuống cuối.
     NSString *shown = [NSString stringWithFormat:@"%@|%lu", _current.key, (unsigned long)_current.messages.count];
     if (![shown isEqualToString:_shown]) [self scrollToEnd];
     _shown = shown;
-}
-
-- (void)placeOlderButton {
-    if (_current.older.count == 0) {
-        _table.tableHeaderView = nil;
-        return;
-    }
-    CGFloat width = _table.bounds.size.width;
-    UIView *box = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, 46)];
-    _olderButton.frame = CGRectMake((width - 150) / 2, 4, 150, 34);
-    [box addSubview:_olderButton];
-    _table.tableHeaderView = box;
-}
-
-- (void)showOlder {
-    NSInteger added = [CHStore.shared loadOlder:_current];
-    if (added == 0) return;
-    [self placeOlderButton];
-    [_table reloadData];
-    [_table layoutIfNeeded];
-    _shown = [NSString stringWithFormat:@"%@|%lu", _current.key, (unsigned long)_current.messages.count];
-    // Giữ mắt ở chỗ đang đọc: tin cũ gần nhất nằm ngay phía trên.
-    [_table scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:added - 1 inSection:0] atScrollPosition:UITableViewScrollPositionTop animated:NO];
 }
 
 - (void)scrollToEnd {
@@ -749,9 +767,10 @@ static UIColor *CHColor(uint32_t rgb) {
 #pragma mark Thanh nhập trong app
 
 - (BOOL)textFieldShouldBeginEditing:(UITextField *)field {
-    if (_localTyping || !CHFrontmostApp()) {
-        [_window makeKeyWindow];
-        return YES;
+    if (_localTyping) return YES;
+    if (!CHFrontmostApp()) {
+        [self typeHere];
+        return NO;
     }
     [self askRemoteWithText:field.text];
     return NO;
@@ -776,20 +795,46 @@ static UIColor *CHColor(uint32_t rgb) {
         // App không trả lời (chưa nạp tweak, hoặc bị chặn): thử gọi bàn phím ngay tại đây.
         CHLog(@"%@ không mở thanh nhập, thử gõ tại chỗ", app);
         [self closeRemote];
-        self->_localTyping = YES;
-        [self->_window makeKeyWindow];
-        id coordinator = CHGet(UIApplication.sharedApplication, @"keyboardFocusCoordinator") ?: CHGet((id)NSClassFromString(@"SBKeyboardFocusCoordinator"), @"sharedInstance");
-        SEL arbitrate = NSSelectorFromString(@"requestArbitrationForSBWindowScene:forReason:");
-        if ([coordinator respondsToSelector:arbitrate]) ((void (*)(id, SEL, id, id))objc_msgSend)(coordinator, arbitrate, self->_window.windowScene, @"ChatHTPN");
-        [self->_field becomeFirstResponder];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-            if (!self->_open || self->_keyboard > 0 || !self->_localTyping) return;
-            CHLog(@"Gõ tại chỗ cũng không có bàn phím");
-            self->_localTyping = NO;
-            [self->_field resignFirstResponder];
-            self->_note.text = @"Không mở được bàn phím ở app này. Hãy tắt hẳn app rồi mở lại, hoặc về màn hình chính để gõ.";
-            [self layoutOpen];
-        });
+        [self typeHere];
+    });
+}
+
+// Gõ ngay trong khung. Bàn phím không lên thì chuyển sang ô nhập của hệ thống.
+- (void)typeHere {
+    static BOOL failedBefore;
+    if (failedBefore) {
+        [self typeInPrompt];
+        return;
+    }
+    _localTyping = YES;
+    [_window makeKeyWindow];
+    id coordinator = CHGet(UIApplication.sharedApplication, @"keyboardFocusCoordinator") ?: CHGet((id)NSClassFromString(@"SBKeyboardFocusCoordinator"), @"sharedInstance");
+    SEL arbitrate = NSSelectorFromString(@"requestArbitrationForSBWindowScene:forReason:");
+    if ([coordinator respondsToSelector:arbitrate]) ((void (*)(id, SEL, id, id))objc_msgSend)(coordinator, arbitrate, _window.windowScene, @"ChatHTPN");
+    [_field becomeFirstResponder];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (!self->_open || self->_keyboard > 0 || !self->_localTyping) return;
+        CHLog(@"Bàn phím không lên tại chỗ, dùng ô nhập hệ thống");
+        failedBefore = YES;
+        [self typeInPrompt];
+    });
+}
+
+- (void)typeInPrompt {
+    CHChat *chat = _current;
+    NSString *draft = _field.text;
+    _localTyping = NO;
+    [_field resignFirstResponder];
+    if (!chat || _prompting) return;
+    _prompting = YES;
+    UIWindowLevel level = _window.windowLevel;
+    _window.windowLevel = UIWindowLevelNormal + 1;      // để hộp nhập nằm trên khung chat
+    CHAskText([@"Nhắn " stringByAppendingString:chat.title ?: @""], draft, ^(NSString *text) {
+        self->_prompting = NO;
+        self->_window.windowLevel = level;
+        self->_field.text = nil;
+        text = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if (text.length && !self->_sending) [self send:text to:chat];
     });
 }
 
@@ -837,6 +882,10 @@ static UIColor *CHColor(uint32_t rgb) {
         return;
     }
     [self send:text to:_requestChat];
+}
+
+- (void)textFieldDidEndEditing:(UITextField *)field {
+    _localTyping = NO;
 }
 
 - (BOOL)textFieldShouldReturn:(UITextField *)field {
@@ -899,7 +948,7 @@ static UIColor *CHColor(uint32_t rgb) {
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)path {
     CHMessageCell *cell = [tableView dequeueReusableCellWithIdentifier:@"message" forIndexPath:path];
-    if (path.row < (NSInteger)_current.messages.count) [cell showMessage:_current.messages[path.row] after:path.row > 0 ? _current.messages[path.row - 1] : nil];
+    if (path.row < (NSInteger)_current.messages.count) [cell showMessage:_current.messages[path.row] after:path.row > 0 ? _current.messages[path.row - 1] : nil in:_current];
     return cell;
 }
 

@@ -1,4 +1,5 @@
 #import "CHHistory.h"
+#import "CHFaces.h"
 #import "../CHFaceFile.h"
 #import <notify.h>
 #import <objc/runtime.h>
@@ -23,7 +24,11 @@ static NSArray *CHMerge(NSArray<NSDictionary *> *saved, NSArray<NSDictionary *> 
     if (CHTimed(saved) && CHTimed(seen)) {
         for (NSDictionary *row in seen) {
             BOOL known = NO;
-            for (NSDictionary *old in out) if (CHSame(old, row)) { known = YES; break; }
+            for (NSUInteger i = 0; i < out.count; i++) if (CHSame(out[i], row)) {
+                known = YES;
+                if (row[@"p"] && !out[i][@"p"]) { out[i] = row; changed = YES; }
+                break;
+            }
             if (known) continue;
             NSUInteger at = out.count;
             while (at > 0 && [out[at - 1][@"t"] doubleValue] > [row[@"t"] doubleValue]) at--;
@@ -48,6 +53,7 @@ static NSArray *CHMerge(NSArray<NSDictionary *> *saved, NSArray<NSDictionary *> 
                     [before removeAllObjects];
                     changed = YES;
                 }
+                if (row[@"p"] && !out[found][@"p"]) { out[found] = row; changed = YES; }
                 position = found;
             } else if (position < 0) {
                 [before addObject:row];
@@ -77,7 +83,19 @@ static void CHStoreRows(NSString *app, NSString *name, NSNumber *group, NSArray 
         NSString *path = CHChatFile(app, name, @".a.json");
         NSDictionary *old = CHReadJSON(path);
         NSArray *saved = CHSavedRows(old);
-        NSArray *merged = keep && rows.count ? CHMerge(saved, rows) : nil;
+        NSMutableArray *clean = [NSMutableArray array];
+        for (NSDictionary *row in keep ? rows : @[]) {
+            NSData *picture = row[@"data"];
+            NSMutableDictionary *copy = row.mutableCopy;
+            [copy removeObjectForKey:@"data"];
+            if (picture) {
+                NSString *target = CHChatFile(app, name, [NSString stringWithFormat:@"-%@.m.jpg", row[@"i"]]);
+                BOOL there = [files fileExistsAtPath:target] || [picture writeToFile:target options:NSDataWritingAtomic | NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication error:nil];
+                if (there) copy[@"p"] = target.lastPathComponent;
+            }
+            [clean addObject:copy];
+        }
+        NSArray *merged = clean.count ? CHMerge(saved, clean) : nil;
         BOOL sameGroup = !group || [old[@"group"] isEqual:group];
         if (old && !merged && sameGroup) return;
         NSMutableDictionary *root = [@{@"app": app, @"name": name, @"messages": merged ?: saved} mutableCopy];
@@ -145,6 +163,62 @@ static NSDictionary *CHGuessRow(UIView *row, UIScrollView *list) {
     return @{@"x": text, @"m": @(mine)};
 }
 
+#pragma mark - Ảnh, file, sticker: chụp đúng khung đó trên màn hình nên trông y như trong app
+
+static void CHBiggest(UIView *view, UIView *row, CGRect *best, int *budget) {
+    if (view.hidden || view.alpha < 0.05 || --*budget < 0) return;
+    CGRect r = CGRectIntersection([view convertRect:view.bounds toView:row], row.bounds);
+    if (view != row && !CGRectIsNull(r) && r.size.width >= 60 && r.size.width <= row.bounds.size.width * 0.86 && r.size.height >= 40 &&
+        r.size.width * r.size.height > best->size.width * best->size.height) *best = r;
+    for (UIView *sub in view.subviews) CHBiggest(sub, row, best, budget);
+}
+
+static NSString *CHMark(UIImage *image) {
+    enum { N = 8 };
+    uint8_t px[N * N] = {0};
+    CGColorSpaceRef gray = CGColorSpaceCreateDeviceGray();
+    CGContextRef context = CGBitmapContextCreate(px, N, N, 8, N, gray, (CGBitmapInfo)kCGImageAlphaNone);
+    CGColorSpaceRelease(gray);
+    if (!context) return nil;
+    UIGraphicsPushContext(context);
+    [image drawInRect:CGRectMake(0, 0, N, N)];
+    UIGraphicsPopContext();
+    CGContextRelease(context);
+    int sum = 0;
+    for (int i = 0; i < N * N; i++) sum += px[i];
+    uint64_t bits = 0;
+    for (int i = 0; i < N * N; i++) if (px[i] * N * N > sum) bits |= 1ULL << i;
+    return [NSString stringWithFormat:@"h%016llx%.0f", bits, image.size.height];
+}
+
+static NSDictionary *CHMediaRow(UIView *view, UIScrollView *list, NSDictionary *known) {
+    CGRect box = CGRectZero;
+    int budget = 300;
+    CHBiggest(view, view, &box, &budget);
+    if (box.size.width < 60) return nil;
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
+    format.scale = 2;
+    format.opaque = YES;
+    UIImage *image = [[[UIGraphicsImageRenderer alloc] initWithSize:box.size format:format] imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        [UIColor.whiteColor setFill];
+        [context fillRect:CGRectMake(0, 0, box.size.width, box.size.height)];
+        [view drawViewHierarchyInRect:CGRectOffset(view.bounds, -box.origin.x, -box.origin.y) afterScreenUpdates:NO];
+    }];
+    if (!HTLooksLikePhoto(image)) return nil;           // chưa tải xong, còn khung trống
+    NSMutableDictionary *row = known ? known.mutableCopy : [@{@"x": CH_MEDIA_TEXT} mutableCopy];
+    if (!known) {
+        CGRect r = [view convertRect:box toView:list.superview];
+        CGFloat left = CGRectGetMinX(r) - CGRectGetMinX(list.frame), right = CGRectGetMaxX(list.frame) - CGRectGetMaxX(r);
+        if (fabs(left - right) < 12) return nil;
+        row[@"m"] = @(left > right);
+    }
+    if (!row[@"i"]) row[@"i"] = CHMark(image);
+    NSData *data = UIImageJPEGRepresentation(image, 0.8);
+    if (!row[@"i"] || !data) return nil;
+    row[@"data"] = data;
+    return row;
+}
+
 void CHReadHistory(NSString *app, NSString *name, NSNumber *group, UIViewController *controller, NSDictionary *(^direct)(UIView *)) {
     UIScrollView *list = CHMessageList(controller);
     if (!list || list.isDragging || list.isDecelerating) return;
@@ -167,6 +241,13 @@ void CHReadHistory(NSString *app, NSString *name, NSNumber *group, UIViewControl
     NSMutableArray *rows = [NSMutableArray array];
     for (UIView *view in views) {
         NSDictionary *row = direct ? direct(view) : CHGuessRow(view, list);
+        BOOL media = row ? [row[@"x"] isEqual:CH_MEDIA_TEXT] : !direct && view.bounds.size.height >= 60;
+        if (media) {
+            // Đợi màn hình đứng yên cho ảnh tải xong rồi mới chụp.
+            BOOL whole = CGRectContainsRect(CGRectInset(list.bounds, -1, -40), [view convertRect:view.bounds toView:list]);
+            NSDictionary *picture = repeats == 2 && (whole || view.bounds.size.height > list.bounds.size.height * 0.7) ? CHMediaRow(view, list, row) : nil;
+            row = picture ?: row;
+        }
         if (row) [rows addObject:row];
     }
     CHStoreRows(app, name, group, rows);

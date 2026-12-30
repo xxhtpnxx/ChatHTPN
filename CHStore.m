@@ -3,6 +3,8 @@
 #import "CHFaceFile.h"
 #import <objc/message.h>
 #import <objc/runtime.h>
+#import <notify.h>
+#import <UserNotifications/UserNotifications.h>
 
 static NSString *const kTestApp = @"com.htpn.chathtpn.test";
 static const NSUInteger kMaxChats = 12, kMaxMessages = 500;
@@ -235,6 +237,8 @@ static NSString *CHNamePrefix(NSString *text) {
 
 @implementation CHStore {
     NSMutableArray<CHChat *> *_chats;
+    NSString *_askID;
+    void (^_askDone)(BOOL ok);
 }
 
 + (instancetype)shared {
@@ -281,7 +285,7 @@ static NSString *CHNamePrefix(NSString *text) {
     NSString *title = (hidden ? nil : CHString(CHGet(content, @"title"))) ?: CHAppName(app);
     NSString *group = hidden ? nil : CHString(CHGet(content, @"subtitle"));
     NSString *identifier = CHString(CHGet(request, @"notificationIdentifier"));
-    NSString *name = group ?: title;
+    NSString *name = CHCleanName(group ?: title);
     NSString *key = [NSString stringWithFormat:@"%@|%@", app, name];
 
     CHChat *chat = nil;
@@ -310,6 +314,10 @@ static NSString *CHNamePrefix(NSString *text) {
     NSNumber *known = [CHPrefs groupOfChat:key];
     chat.group = group || (known ? known.boolValue : [CHPrefs countNamePrefix:key] >= 2);
     [self splitSender:message in:chat];
+    if (!hidden) for (NSString *field in @[@"attachmentImage", @"thumbnail", @"thumbnailImage"]) {
+        UIImage *image = message.image ? nil : CHGet(content, field);
+        if ([image isKindOfClass:UIImage.class] && image.size.width >= 40) message.image = image;
+    }
     if (![CHPrefs allowsChat:key group:chat.group] && ![_chats containsObject:chat]) {
         CHLog(@"Bỏ qua tin từ %@ theo bộ lọc, nhóm=%d", app, chat.group);
         return;
@@ -318,7 +326,9 @@ static NSString *CHNamePrefix(NSString *text) {
     chat.request = request;
     if (!hidden) [self findFaceFor:chat request:request];
     if (!hidden) [self save:message of:chat];
+    [self drawGroupFace:chat with:message];
     [self add:message to:chat];
+    CHLog(@"  có dòng phụ=%d, nhóm=%d, có ảnh kèm=%d, có thông báo gốc=%d", group != nil, chat.group, message.image != nil, CHGet(request, @"userNotification") != nil);
 
     @try { CHDescribe(request, app); } @catch (NSException *exception) { CHLog(@"Mô tả lỗi: %@", exception); }
     NSMutableArray *found = [NSMutableArray array];
@@ -345,12 +355,69 @@ static dispatch_queue_t CHHistoryQueue(void) {
     return queue;
 }
 
+static NSCache<NSString *, UIImage *> *CHFaceCache(void) {
+    static NSCache *cache;
+    if (!cache) {
+        cache = [NSCache new];
+        cache.countLimit = 80;
+    }
+    return cache;
+}
+
++ (UIImage *)faceOf:(NSString *)name app:(NSString *)app {
+    if (!name) return nil;
+    NSString *key = [NSString stringWithFormat:@"%@|%@", app, name];
+    UIImage *image = [CHFaceCache() objectForKey:key];
+    if (!image) {
+        image = CHSavedFace(app, name) ?: CHInitialsAvatar(name);
+        [CHFaceCache() setObject:image forKey:key];
+    }
+    return image;
+}
+
+// Nhóm chưa có ảnh riêng: ghép ảnh vài người vừa nhắn, giống cách Zalo và Messenger làm.
+- (void)drawGroupFace:(CHChat *)chat with:(CHMessage *)incoming {
+    if (!chat.group || chat.realAvatar) return;
+    NSMutableOrderedSet<NSString *> *people = [NSMutableOrderedSet orderedSet];
+    if (incoming.sender) [people addObject:incoming.sender];
+    for (CHMessage *message in chat.messages.reverseObjectEnumerator) {
+        if (message.sender && !message.mine) [people addObject:message.sender];
+        if (people.count == 4) break;
+    }
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(120, 120)];
+    NSUInteger hash = chat.title.hash;
+    chat.avatar = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        [[UIColor colorWithHue:(hash % 360) / 360.0 saturation:people.count > 1 ? 0.12 : 0.6 brightness:people.count > 1 ? 0.95 : 0.7 alpha:1] setFill];
+        [context fillRect:CGRectMake(0, 0, 120, 120)];
+        if (people.count < 2) {
+            UIImage *icon = [[UIImage systemImageNamed:@"person.3.fill"] imageWithTintColor:UIColor.whiteColor renderingMode:UIImageRenderingModeAlwaysOriginal];
+            CGFloat width = 76, height = width * icon.size.height / MAX(icon.size.width, 1);
+            [icon drawInRect:CGRectMake((120 - width) / 2, (120 - height) / 2, width, height)];
+            return;
+        }
+        CGPoint two[] = {{41, 48}, {79, 72}}, four[] = {{41, 41}, {79, 41}, {41, 79}, {79, 79}};
+        CGPoint *places = people.count == 2 ? two : four;
+        CGFloat side = people.count == 2 ? 50 : 38;
+        for (NSUInteger i = 0; i < people.count; i++) {
+            CGRect box = CGRectMake(places[i].x - side / 2, places[i].y - side / 2, side, side);
+            CGContextSaveGState(context.CGContext);
+            [[UIBezierPath bezierPathWithOvalInRect:box] addClip];
+            [[CHStore faceOf:people[i] app:chat.app] drawInRect:box];
+            CGContextRestoreGState(context.CGContext);
+        }
+    }];
+}
+
 - (void)save:(CHMessage *)message of:(CHChat *)chat {
     if (!CHPrefs.savesHistory || [chat.app isEqualToString:kTestApp] || ![CHPrefs allowsChat:chat.key group:chat.group]) return;
     NSMutableDictionary *row = [@{@"x": message.text, @"m": @(message.mine), @"t": @(message.date.timeIntervalSince1970)} mutableCopy];
     if (message.sender) row[@"s"] = message.sender;
+    UIImage *image = message.image;
+    NSString *imagePath = image ? CHChatFile(chat.app, chat.title, [NSString stringWithFormat:@"-n%.0f.m.jpg", message.date.timeIntervalSince1970 * 1000]) : nil;
+    if (imagePath) row[@"p"] = imagePath.lastPathComponent;
     NSString *path = CHChatFile(chat.app, chat.title, @".n.json"), *app = chat.app, *name = chat.title;
     dispatch_async(CHHistoryQueue(), ^{
+        if (imagePath) [UIImageJPEGRepresentation(image, 0.8) writeToFile:imagePath atomically:YES];
         NSMutableArray *rows = CHSavedRows(CHReadJSON(path)).mutableCopy;
         [rows addObject:row];
         if (rows.count > CH_MAX_SAVED) [rows removeObjectsInRange:NSMakeRange(0, rows.count - CH_MAX_SAVED)];
@@ -365,6 +432,8 @@ static NSArray<CHMessage *> *CHLoadRows(NSString *path) {
         message.text = row[@"x"];
         message.sender = row[@"s"];
         message.mine = [row[@"m"] boolValue];
+        NSString *picture = [row[@"p"] lastPathComponent];
+        if ([picture hasSuffix:@".m.jpg"]) message.imagePath = [kCHFolder stringByAppendingPathComponent:picture];
         if (row[@"t"]) message.date = [NSDate dateWithTimeIntervalSince1970:[row[@"t"] doubleValue]];
         [out addObject:message];
     }
@@ -374,12 +443,22 @@ static NSArray<CHMessage *> *CHLoadRows(NSString *path) {
 // Cùng một tin có thể vừa đến bằng thông báo vừa đọc được trong app, giờ lệch nhau một chút.
 static BOOL CHSameMessage(CHMessage *a, CHMessage *b) {
     if (a.mine != b.mine) return NO;
+    if (a.imagePath && b.imagePath) return [a.imagePath isEqualToString:b.imagePath];
+    if (a.imagePath || b.imagePath) {
+        // Thông báo ghi "[Hình ảnh]" hay "đã gửi một ảnh", còn trong app là chính tấm ảnh đó.
+        NSString *text = a.imagePath ? b.text : a.text;
+        BOOL about = [text rangeOfString:@"^\\[|ảnh|hình|sticker|nhãn dán|file|tệp|video|photo|attachment" options:NSRegularExpressionSearch | NSCaseInsensitiveSearch].location != NSNotFound;
+        return about && text.length < 80 && a.date && b.date && fabs([a.date timeIntervalSinceDate:b.date]) < 120;
+    }
     if (![a.text isEqualToString:b.text] && ![a.text hasSuffix:[@": " stringByAppendingString:b.text]] && ![b.text hasSuffix:[@": " stringByAppendingString:a.text]]) return NO;
     return !a.date || !b.date || fabs([a.date timeIntervalSinceDate:b.date]) < 120;
 }
 
 static BOOL CHContains(NSArray<CHMessage *> *list, CHMessage *message) {
-    for (CHMessage *item in list) if (CHSameMessage(item, message)) return YES;
+    for (CHMessage *item in list) if (CHSameMessage(item, message)) {
+        if (message.imagePath && !item.imagePath) item.imagePath = message.imagePath;
+        return YES;
+    }
     return NO;
 }
 
@@ -411,6 +490,7 @@ static BOOL CHContains(NSArray<CHMessage *> *list, CHMessage *message) {
     chat.messages = all;
     chat.older = nil;
     chat.olderLoaded = YES;
+    [self drawGroupFace:chat with:nil];
     return older.count;
 }
 
@@ -420,7 +500,7 @@ static BOOL CHContains(NSArray<CHMessage *> *list, CHMessage *message) {
         NSFileManager *files = NSFileManager.defaultManager;
         int removed = 0;
         for (NSString *name in [files contentsOfDirectoryAtPath:kCHFolder error:nil]) {
-            if ([name hasSuffix:@".json"]) removed += [files removeItemAtPath:[kCHFolder stringByAppendingPathComponent:name] error:nil];
+            if ([name hasSuffix:@".json"] || [name hasSuffix:@".m.jpg"]) removed += [files removeItemAtPath:[kCHFolder stringByAppendingPathComponent:name] error:nil];
         }
         CHLog(@"Đã xoá %d file tin nhắn", removed);
     });
@@ -445,9 +525,9 @@ static BOOL CHContains(NSArray<CHMessage *> *list, CHMessage *message) {
         dispatch_async(dispatch_get_main_queue(), ^{
             for (NSDictionary *root in found) {
                 NSNumber *group = [root[@"group"] isKindOfClass:NSNumber.class] ? root[@"group"] : nil;
-                NSString *key = [NSString stringWithFormat:@"%@|%@", root[@"app"], root[@"name"]];
+                NSString *key = [NSString stringWithFormat:@"%@|%@", root[@"app"], CHCleanName(root[@"name"])];
                 if (!group && ([CHPrefs groupOfChat:key] || [CHPrefs countNamePrefix:key] > 0)) continue;
-                [CHPrefs rememberChat:key app:root[@"app"] name:root[@"name"] group:group prefix:NO];
+                [CHPrefs rememberChat:key app:root[@"app"] name:CHCleanName(root[@"name"]) group:group prefix:NO];
                 for (CHChat *chat in self->_chats) if (group && [chat.key isEqualToString:key]) chat.group = group.boolValue;
             }
         });
@@ -493,9 +573,13 @@ static BOOL CHContains(NSArray<CHMessage *> *list, CHMessage *message) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{
         scheduled = NO;
         BOOL found = NO;
+        [CHFaceCache() removeAllObjects];
         for (CHChat *chat in self->_chats) {
             UIImage *photo = CHSavedFace(chat.app, chat.title);
-            if (!photo) continue;
+            if (!photo) {
+                [self drawGroupFace:chat with:nil];
+                continue;
+            }
             chat.avatar = photo;
             chat.realAvatar = found = YES;
         }
@@ -604,17 +688,89 @@ static BOOL CHContains(NSArray<CHMessage *> *list, CHMessage *message) {
         finish(YES);
         return;
     }
-    id action = CHReplyAction(chat.request);
-    NSDictionary *parameters = @{@"UIUserNotificationActionResponseTypedTextKey": text};
-    BOOL started = action && CHRun(action, parameters, ^(BOOL success) {
-        CHLog(@"Trả lời %@: iOS báo %d", chat.app, success);
-        finish(success);
+    NSString *app = chat.app;
+    id request = chat.request;
+    void (^throughSystem)(void (^)(void)) = ^(void (^refused)(void)) {
+        id action = CHReplyAction(request);
+        NSDictionary *parameters = @{@"UIUserNotificationActionResponseTypedTextKey": text};
+        __block BOOL answered = NO;
+        BOOL started = action && CHRun(action, parameters, ^(BOOL success) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (answered) return;
+                answered = YES;
+                CHLog(@"Trả lời %@ qua iOS: %d", app, success);
+                if (success) finish(YES);
+                else refused();
+            });
+        });
+        if (!started) {
+            refused();
+            return;
+        }
+        // Im lặng thì không biết đã gửi hay chưa, nên không thử cách khác để tránh gửi hai lần.
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 8 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+            if (answered) return;
+            answered = YES;
+            CHLog(@"Trả lời %@ qua iOS: quá 8 giây không có phản hồi", app);
+            finish(NO);
+        });
+    };
+    // App đang mở thường đã rút thông báo nên iOS từ chối: đưa thẳng cho app trước.
+    if ([CHFrontmostApp() isEqualToString:app]) {
+        [self ask:text request:request app:app wake:NO done:^(BOOL ok) {
+            if (ok) finish(YES);
+            else throughSystem(^{ finish(NO); });
+        }];
+    } else {
+        throughSystem(^{ [self ask:text request:request app:app wake:YES done:finish]; });
+    }
+}
+
+// Nhờ phần chạy trong Zalo/Messenger đưa câu trả lời cho app.
+- (void)ask:(NSString *)text request:(id)request app:(NSString *)app wake:(BOOL)wake done:(void (^)(BOOL))done {
+    id notification = CHGet(request, @"userNotification");
+    NSString *action = CHString(CHGet(CHReplyAction(request), @"identifier"));
+    NSError *error = nil;
+    NSData *archive = [notification isKindOfClass:UNNotification.class] ? [NSKeyedArchiver archivedDataWithRootObject:notification requiringSecureCoding:YES error:&error] : nil;
+    if (!archive || !action || _askDone) {
+        CHLog(@"Không đưa thẳng cho %@ được: thông báo=%d, action=%@, lỗi=%@", app, notification != nil, action, error);
+        done(NO);
+        return;
+    }
+    NSString *identifier = NSUUID.UUID.UUIDString, *path = [kCHFolder stringByAppendingPathComponent:@"tra-loi.json"];
+    CHWriteJSON(@{@"id": identifier, @"app": app, @"action": action, @"text": text, @"note": [archive base64EncodedStringWithOptions:0],
+                  @"t": @(NSDate.date.timeIntervalSince1970)}, path);
+    _askID = identifier;
+    _askDone = [done copy];
+    if (wake) CHWakeApp(app);
+    // App vừa được đánh thức cần thời gian để sẵn sàng nên gọi lại vài lần. App chỉ xử lý mỗi mã một lần.
+    double times[] = {0, 1, 2.5, 4.5, 7};
+    for (int i = 0; i < (wake ? 5 : 2); i++) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(times[i] * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if ([self->_askID isEqualToString:identifier]) notify_post(CH_REPLY_ASK);
+        });
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (wake ? 9 : 3) * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        if (![self->_askID isEqualToString:identifier]) return;
+        CHLog(@"%@ không nhận câu trả lời", app);
+        [self finishAsk:NO];
     });
-    if (!started) finish(NO);
-    else dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 8 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-        if (!finished) CHLog(@"Trả lời %@: quá 8 giây không có phản hồi", chat.app);
-        finish(NO);
-    });
+}
+
+- (void)finishAsk:(BOOL)ok {
+    void (^done)(BOOL) = _askDone;
+    _askID = nil;
+    _askDone = nil;
+    for (NSString *name in @[@"tra-loi.json", @"tra-loi-xong.json"]) [NSFileManager.defaultManager removeItemAtPath:[kCHFolder stringByAppendingPathComponent:name] error:nil];
+    if (done) done(ok);
+}
+
+- (void)replyAnswered {
+    NSDictionary *answer = CHReadJSON([kCHFolder stringByAppendingPathComponent:@"tra-loi-xong.json"]);
+    if (!_askID || ![answer[@"id"] isEqual:_askID]) return;
+    BOOL ok = [answer[@"ok"] isKindOfClass:NSNumber.class] && [answer[@"ok"] boolValue];
+    CHLog(@"Đưa thẳng cho app: %d %@", ok, CHString(answer[@"why"]) ?: @"");
+    [self finishAsk:ok];
 }
 
 // Chạy hành động mặc định của thông báo để vào đúng cuộc trò chuyện. Không được thì mở app.

@@ -6,6 +6,8 @@
 @property (nonatomic, copy) NSString *text;
 @property (nonatomic, strong) NSDate *date;         // có thể nil với tin cũ đọc từ app
 @property (nonatomic) BOOL mine;
+@property (nonatomic, copy) NSString *imagePath;    // ảnh, file, sticker chụp từ app
+@property (nonatomic, strong) UIImage *image;       // ảnh kèm thông báo
 @end
 
 @interface CHChat : NSObject
@@ -41,6 +43,8 @@
 - (void)prepareOlder:(CHChat *)chat;                // tìm tin cũ đã lưu
 - (NSInteger)loadOlder:(CHChat *)chat;              // đưa tin cũ lên đầu, trả về số tin thêm
 - (void)clearHistory;
++ (UIImage *)faceOf:(NSString *)name app:(NSString *)app;       // ảnh đã lưu, không có thì chữ cái đầu
+- (void)replyAnswered;                              // Zalo/Messenger báo đã nhận câu trả lời
 - (void)readMeta;                                   // tên và loại chat do Zalo/Messenger báo sang
 - (void)reloadFaces;        // có ảnh mới từ Zalo/Messenger
 

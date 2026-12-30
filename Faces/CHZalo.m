@@ -1,6 +1,7 @@
 // Đọc tên và link ảnh của chat đang mở trong Zalo. Phần dò đối tượng lấy từ ZaloHTPN (HTThread.m).
 #import "CHFaces.h"
 #import "CHHistory.h"
+#import "../CHFaceFile.h"
 #import <QuartzCore/QuartzCore.h>
 #import <mach/mach.h>
 #import <malloc/malloc.h>
@@ -185,7 +186,7 @@ NSDictionary *CHZaloRow(UIView *cell, UIViewController *vc, BOOL group) {
     if (!entity) return nil;
     NSString *text = HTString(entity, @[@"message"]);
     // Ảnh, sticker, ghi âm: Zalo để trống hoặc để dữ liệu dạng JSON.
-    if (!text.length || [text hasPrefix:@"{"] || [text hasPrefix:@"[{"] || HTMatch(text, @"^https?://\\S*(zdn\\.vn|zadn\\.vn)\\S*$")) text = @"[Ảnh hoặc tệp]";
+    if (!text.length || [text hasPrefix:@"{"] || [text hasPrefix:@"[{"] || HTMatch(text, @"^https?://\\S*(zdn\\.vn|zadn\\.vn)\\S*$")) text = CH_MEDIA_TEXT;
     if (text.length > 4000) text = [text substringToIndex:4000];
 
     id model = HTField(vc, @"_conversationModel");

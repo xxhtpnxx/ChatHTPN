@@ -37,7 +37,7 @@ static void CHPrepareFolder(void) {
         if (history) [files createFileAtPath:CHHistoryMarker() contents:NSData.data attributes:nil];
         else [files removeItemAtPath:CHHistoryMarker() error:nil];
 
-        NSMutableArray<NSString *> *faces = [NSMutableArray array];
+        NSMutableArray<NSString *> *faces = [NSMutableArray array], *pictures = [NSMutableArray array];
         NSMutableDictionary<NSString *, NSDate *> *dates = [NSMutableDictionary dictionary];
         NSInteger saved = 0;
         for (NSString *name in [files contentsOfDirectoryAtPath:kCHFolder error:nil]) {
@@ -46,6 +46,13 @@ static void CHPrepareFolder(void) {
             if ([name hasSuffix:@"-2.jpg"]) {
                 [faces addObject:path];
                 dates[path] = date;
+            } else if ([name hasSuffix:@".m.jpg"]) {
+                if (-date.timeIntervalSinceNow > CH_MAX_AGE) {
+                    [files removeItemAtPath:path error:nil];
+                } else {
+                    [pictures addObject:path];
+                    dates[path] = date;
+                }
             } else if ([name hasSuffix:@".jpg"]) {
                 [files removeItemAtPath:path error:nil];        // ảnh của bản cũ, có thể dính số phút ở góc
             } else if ([name hasSuffix:@".json"]) {
@@ -58,6 +65,8 @@ static void CHPrepareFolder(void) {
         for (NSString *name in blocked) [files createFileAtPath:[kCHFolder stringByAppendingPathComponent:name] contents:NSData.data attributes:nil];
         [faces sortUsingComparator:^NSComparisonResult(NSString *a, NSString *b) { return [dates[b] compare:dates[a]]; }];
         for (NSUInteger i = 600; i < faces.count; i++) [files removeItemAtPath:faces[i] error:nil];
+        [pictures sortUsingComparator:^NSComparisonResult(NSString *a, NSString *b) { return [dates[b] compare:dates[a]]; }];
+        for (NSUInteger i = 800; i < pictures.count; i++) [files removeItemAtPath:pictures[i] error:nil];
         CHLog(@"Đang có %lu ảnh đại diện, %ld file tin nhắn", (unsigned long)faces.count, (long)saved);
     });
 }
@@ -126,6 +135,9 @@ __attribute__((constructor)) static void CHInit(void) {
         });
         notify_register_dispatch(CH_INPUT_SEND, &token, main, ^(int t) {
             CHSafely(^{ [CHBubbles.shared inputSent]; });
+        });
+        notify_register_dispatch(CH_REPLY_DONE, &token, main, ^(int t) {
+            CHSafely(^{ [CHStore.shared replyAnswered]; });
         });
         notify_register_dispatch(CH_META_NOTE, &token, main, ^(int t) {
             CHSafely(^{ [CHStore.shared readMeta]; });

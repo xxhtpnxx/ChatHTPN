@@ -8,7 +8,7 @@ include $(THEOS)/makefiles/common.mk
 TWEAK_NAME = ChatHTPN ChatHTPNFaces ChatHTPNInput
 ChatHTPN_FILES = Tweak.m CHUtil.m CHStore.m CHBubbles.m
 ChatHTPN_CFLAGS = -fobjc-arc
-ChatHTPN_FRAMEWORKS = UIKit Foundation CoreGraphics QuartzCore
+ChatHTPN_FRAMEWORKS = UserNotifications UIKit Foundation CoreGraphics QuartzCore
 
 # Chạy trong app đang mở để dùng được bàn phím
 ChatHTPNInput_FILES = Input/CHInput.m
@@ -16,9 +16,9 @@ ChatHTPNInput_CFLAGS = -fobjc-arc
 ChatHTPNInput_FRAMEWORKS = UIKit Foundation QuartzCore
 
 # Chạy trong Zalo và Messenger để lấy ảnh đại diện
-ChatHTPNFaces_FILES = Faces/CHFaces.m Faces/CHZalo.m Faces/CHMess.m Faces/CHHistory.m
+ChatHTPNFaces_FILES = Faces/CHFaces.m Faces/CHZalo.m Faces/CHMess.m Faces/CHHistory.m Faces/CHReply.m
 ChatHTPNFaces_CFLAGS = -fobjc-arc -Wno-unused-function
-ChatHTPNFaces_FRAMEWORKS = UIKit Foundation CoreGraphics QuartzCore
+ChatHTPNFaces_FRAMEWORKS = UserNotifications UIKit Foundation CoreGraphics QuartzCore
 
 include $(THEOS_MAKE_PATH)/tweak.mk
 

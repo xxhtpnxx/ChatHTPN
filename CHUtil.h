@@ -13,12 +13,15 @@ NSString *CHFrontmostApp(void);
 NSString *CHAppName(NSString *bundleID);
 UIImage *CHAppIcon(NSString *bundleID);
 void CHOpenApp(NSString *bundleID);
+void CHWakeApp(NSString *bundleID);         // đánh thức app ở nền, không chuyển màn hình
+// Ô nhập của hệ thống, luôn có bàn phím. text nil nếu bấm Huỷ.
+void CHAskText(NSString *title, NSString *text, void (^completion)(NSString *text));
 
 @interface CHPrefs : NSObject
 + (void)reload;
 @property (class, readonly) BOOL enabled;
 @property (class, readonly) CGFloat bubbleSize;
-@property (class, readonly) NSInteger theme;     // 0 tối, 1 sáng xanh, 2 đen tím
+@property (class, readonly) NSInteger theme;     // 0 tối, 1 sáng xanh, 2 đen tím, 3 như app
 @property (class, readonly) BOOL savesHistory;
 @property (class, readonly) BOOL showsUsers;
 @property (class, readonly) BOOL showsGroups;
