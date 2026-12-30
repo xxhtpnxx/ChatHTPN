@@ -148,6 +148,7 @@ static BOOL WDLocked(void) {
     _bar = [WDBar new];
     [_bar addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(windowDragged:)]];
     _title = [UILabel new];
+    _title.textColor = UIColor.grayColor;      // khác trắng và đen để lần đầu updateTint chắc chắn tô màu
     _title.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
     [_bar addSubview:_title];
     _grip = [UIView new];
