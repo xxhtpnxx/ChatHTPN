@@ -20,6 +20,7 @@ static NSString *const kCHFolder = @"/var/jb/var/mobile/Documents/HTPN-Chat";
 #define CH_REPLY_ASK "com.htpn.chathtpn/reply-ask"
 #define CH_REPLY_DONE "com.htpn.chathtpn/reply-done"
 #define CH_MEDIA_TEXT @"[Ảnh hoặc tệp]"
+#define CH_FILE_MARK @"📎 "
 #define CH_MAX_SAVED 200
 #define CH_MAX_AGE (30 * 86400.0)
 

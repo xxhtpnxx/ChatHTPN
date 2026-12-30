@@ -181,12 +181,91 @@ static id CHEntity(UIView *cell) {
     return nil;
 }
 
+#pragma mark Ảnh và tệp
+
+static BOOL CHIsPicture(NSString *link) {
+    NSString *host = [NSURL URLWithString:link].host.lowercaseString;
+    if (!host) return NO;
+    BOOL zalo = NO;
+    for (NSString *domain in @[@"zdn.vn", @"zadn.vn", @"zalo.me", @"zaloapp.com", @"zmdcdn.me", @"dlfl.vn", @"dlmd.me"]) {
+        if ([host isEqualToString:domain] || [host hasSuffix:[@"." stringByAppendingString:domain]]) zalo = YES;
+    }
+    return zalo && !HTMatch(link, @"\\.(m4a|aac|amr|mp3|mp4|mov|m3u8|deb|zip|rar|pdf|docx?|xlsx?|pptx?|apk|ipa)(\\?|$)") && !HTMatch(host, @"ava");
+}
+
+static NSString *CHFileName(NSString *text) {
+    return text.length < 200 && HTMatch(text, @"^[^/\\n]+\\.[A-Za-z0-9]{2,5}$") ? text : nil;
+}
+
+/// Tìm link ảnh (ưu tiên bản nhỏ) và tên tệp trong dữ liệu dạng JSON.
+static void CHReadParts(id value, NSString *key, NSString **link, NSString **title, int depth) {
+    if (depth > 5) return;
+    if ([value isKindOfClass:NSDictionary.class]) {
+        NSArray *keys = [[value allKeys] sortedArrayUsingComparator:^NSComparisonResult(id a, id b) {
+            BOOL small = HTMatch([a description], @"thumb"), other = HTMatch([b description], @"thumb");
+            return small == other ? NSOrderedSame : small ? NSOrderedAscending : NSOrderedDescending;
+        }];
+        for (id name in keys) CHReadParts([value objectForKey:name], [name description], link, title, depth + 1);
+    } else if ([value isKindOfClass:NSArray.class]) {
+        for (id item in value) CHReadParts(item, key, link, title, depth + 1);
+    } else if ([value isKindOfClass:NSString.class]) {
+        if ([value hasPrefix:@"{"]) {
+            id inner = [NSJSONSerialization JSONObjectWithData:[value dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
+            if (inner) CHReadParts(inner, key, link, title, depth + 1);
+        } else if (!*link && CHIsPicture(value)) {
+            *link = [value copy];
+        } else if (!*title && HTMatch(key, @"title|name")) {
+            *title = [CHFileName(value) copy];
+        }
+    }
+}
+
+static void CHReadIvars(id entity, NSString **link, NSString **title) {
+    for (Class c = object_getClass(entity); c && c != NSObject.class; c = class_getSuperclass(c)) {
+        unsigned count = 0;
+        Ivar *list = class_copyIvarList(c, &count);
+        for (unsigned i = 0; i < count; i++) {
+            const char *type = ivar_getTypeEncoding(list[i]);
+            NSString *name = @(ivar_getName(list[i]) ?: "");
+            if (!type || type[0] != '@') continue;
+            id value = HTField(entity, name);
+            if ([value isKindOfClass:NSString.class] || [value isKindOfClass:NSDictionary.class] || [value isKindOfClass:NSArray.class]) CHReadParts(value, name, link, title, 0);
+        }
+        free(list);
+    }
+}
+
+/// Ghi tên và kiểu các trường của tin nhắn (không ghi giá trị), một lần mỗi lần mở app.
+static void CHDescribeEntity(id entity) {
+    static BOOL done;
+    if (done) return;
+    done = YES;
+    NSMutableArray *names = [NSMutableArray array];
+    for (Class c = object_getClass(entity); c && c != NSObject.class; c = class_getSuperclass(c)) {
+        unsigned count = 0;
+        Ivar *list = class_copyIvarList(c, &count);
+        for (unsigned i = 0; i < count; i++) [names addObject:[NSString stringWithFormat:@"%s %s", ivar_getName(list[i]) ?: "?", ivar_getTypeEncoding(list[i]) ?: "?"]];
+        free(list);
+    }
+    CHNote([NSString stringWithFormat:@"%@: %@", [entity class], [names componentsJoinedByString:@"; "]]);
+}
+
 NSDictionary *CHZaloRow(UIView *cell, UIViewController *vc, BOOL group) {
     id entity = CHEntity(cell);
     if (!entity) return nil;
     NSString *text = HTString(entity, @[@"message"]);
-    // Ảnh, sticker, ghi âm: Zalo để trống hoặc để dữ liệu dạng JSON.
-    if (!text.length || [text hasPrefix:@"{"] || [text hasPrefix:@"[{"] || HTMatch(text, @"^https?://\\S*(zdn\\.vn|zadn\\.vn)\\S*$")) text = CH_MEDIA_TEXT;
+    // Ảnh, sticker, ghi âm, tệp: Zalo để trống, để JSON hoặc để link.
+    NSString *link = nil;
+    BOOL json = [text hasPrefix:@"{"] || [text hasPrefix:@"[{"], url = HTMatch(text ?: @"", @"^https?://\\S*(zdn\\.vn|zadn\\.vn|zalo\\S*)/\\S*$");
+    if (!text.length || json || url) {
+        CHDescribeEntity(entity);
+        id root = json ? [NSJSONSerialization JSONObjectWithData:[text dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil] : nil;
+        NSString *title = nil;
+        if (url && CHIsPicture(text)) link = text;
+        if (root) CHReadParts(root, @"", &link, &title, 0);
+        if (!link || !title) CHReadIvars(entity, &link, &title);
+        text = title.length ? [CH_FILE_MARK stringByAppendingString:title] : CH_MEDIA_TEXT;
+    }
     if (text.length > 4000) text = [text substringToIndex:4000];
 
     id model = HTField(vc, @"_conversationModel");
@@ -204,5 +283,6 @@ NSDictionary *CHZaloRow(UIView *cell, UIViewController *vc, BOOL group) {
         return [value isKindOfClass:NSNumber.class] ? [value longLongValue] > 0 : [value isKindOfClass:NSString.class] && [value longLongValue] > 0;
     });
     if (code) row[@"i"] = [code description];
+    if (link) row[@"u"] = link;
     return row;
 }

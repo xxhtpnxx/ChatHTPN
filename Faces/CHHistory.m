@@ -87,10 +87,35 @@ static void CHStoreRows(NSString *app, NSString *name, NSNumber *group, NSArray 
         for (NSDictionary *row in keep ? rows : @[]) {
             NSData *picture = row[@"data"];
             NSMutableDictionary *copy = row.mutableCopy;
-            [copy removeObjectsForKeys:@[@"data", @"again"]];
+            [copy removeObjectsForKeys:@[@"data", @"again", @"u"]];
             if (picture) {
                 NSString *target = CHChatFile(app, name, [NSString stringWithFormat:@"-%@.m.jpg", row[@"i"]]);
                 BOOL there = (![row[@"again"] boolValue] && [files fileExistsAtPath:target]) || [picture writeToFile:target options:NSDataWritingAtomic | NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication error:nil];
+                if (there) copy[@"p"] = target.lastPathComponent;
+            }
+            NSURL *link = !copy[@"p"] && row[@"u"] && row[@"i"] ? [NSURL URLWithString:row[@"u"]] : nil;
+            if (link) {
+                NSString *target = CHChatFile(app, name, [NSString stringWithFormat:@"-%@.m.jpg", row[@"i"]]);
+                static NSMutableSet *failed;
+                if (!failed) failed = [NSMutableSet set];
+                BOOL there = [files fileExistsAtPath:target];
+                if (!there && ![failed containsObject:target]) {
+                    NSData *data = [NSData dataWithContentsOfURL:link options:0 error:nil];        // đang ở hàng đợi nền
+                    UIImage *image = data.length < 15 * 1024 * 1024 ? [UIImage imageWithData:data] : nil;
+                    CGFloat most = MAX(image.size.width, image.size.height);
+                    if (image && most >= 30) {
+                        CGFloat scale = MIN(1, 640 / most);
+                        CGSize size = CGSizeMake(MAX(1, round(image.size.width * scale)), MAX(1, round(image.size.height * scale)));
+                        UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
+                        format.scale = 1;
+                        UIImage *small = [[[UIGraphicsImageRenderer alloc] initWithSize:size format:format] imageWithActions:^(UIGraphicsImageRendererContext *context) {
+                            [image drawInRect:CGRectMake(0, 0, size.width, size.height)];
+                        }];
+                        there = [UIImageJPEGRepresentation(small, 0.82) writeToFile:target atomically:YES];
+                    }
+                    if (!there) [failed addObject:target];
+                    dispatch_async(dispatch_get_main_queue(), ^{ CHNote([NSString stringWithFormat:@"tải ảnh từ link: %d", there]); });
+                }
                 if (there) copy[@"p"] = target.lastPathComponent;
             }
             copy[@"c"] = @(NSDate.date.timeIntervalSince1970);     // lúc thấy trong app
@@ -208,7 +233,7 @@ static BOOL CHHasContent(UIImage *image) {
 }
 
 // Ghi lại vì sao chụp được hay không, để dò lỗi. Không ghi nội dung tin.
-static void CHNote(NSString *line) {
+void CHNote(NSString *line) {
     static int count;
     if (++count > 40) return;
     NSString *path = [kCHFolder stringByAppendingPathComponent:[NSString stringWithFormat:@"do-%@.txt", NSBundle.mainBundle.bundleIdentifier]];
@@ -237,11 +262,56 @@ static NSString *CHMark(UIImage *image) {
     return [NSString stringWithFormat:@"h%016llx%.0f", bits, image.size.height];
 }
 
+// App vẽ thẳng lên cả dòng nên không có khung riêng: so từng điểm với màu nền ở mép để tìm vùng có nội dung.
+static CGRect CHDrawnBox(UIView *view, BOOL mine) {
+    int w = (int)view.bounds.size.width, h = (int)view.bounds.size.height;
+    if (w < 100 || h < 30 || h > 3000) return CGRectZero;
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
+    format.scale = 1;
+    UIImage *whole = [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(w, h) format:format] imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        [view drawViewHierarchyInRect:view.bounds afterScreenUpdates:NO];
+    }];
+    NSMutableData *data = [NSMutableData dataWithLength:(NSUInteger)w * h * 4];
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef context = CGBitmapContextCreate(data.mutableBytes, w, h, 8, w * 4, space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(space);
+    if (!context) return CGRectZero;
+    CGContextDrawImage(context, CGRectMake(0, 0, w, h), whole.CGImage);     // dòng đầu của vùng nhớ là mép trên ảnh
+    CGContextRelease(context);
+    const uint8_t *px = data.bytes;
+    // Mép đối diện với bên có tin luôn là nền. Tin của người khác thì bỏ cột avatar bên trái.
+    int edge = mine ? 3 : w - 4, from = mine ? 0 : 50, to = w - 1;
+    int left = w, right = -1, top = h, bottom = -1;
+    for (int y = 0; y < h; y++) {
+        const uint8_t *back = px + (y * w + edge) * 4;
+        int hits = 0, first = w, last = -1;
+        for (int x = from; x <= to; x++) {
+            const uint8_t *p = px + (y * w + x) * 4;
+            if (abs(p[0] - back[0]) + abs(p[1] - back[1]) + abs(p[2] - back[2]) + abs(p[3] - back[3]) < 36) continue;
+            hits++;
+            first = MIN(first, x);
+            last = MAX(last, x);
+        }
+        if (hits < 20) continue;        // vài điểm lẻ là bóng đổ hoặc giờ gửi
+        left = MIN(left, first);
+        right = MAX(right, last);
+        top = MIN(top, y);
+        bottom = MAX(bottom, y);
+    }
+    CGRect box = CGRectMake(left, top, right - left + 1, bottom - top + 1);
+    return right > left && box.size.width >= 50 && box.size.height >= 30 ? box : CGRectZero;
+}
+
 static NSDictionary *CHMediaRow(UIView *view, UIScrollView *list, NSDictionary *known) {
     CGRect box = CGRectZero;
     int budget = 300;
     CHBiggest(view, view, &box, &budget);
+    NSString *how = @"khung";
     if (box.size.width < 60) {
+        box = CHDrawnBox(view, [known[@"m"] boolValue]);
+        how = @"vùng vẽ";
+    }
+    if (box.size.width < 50) {
         CHNote([NSString stringWithFormat:@"%@ %@: không thấy khung nội dung", view.class, NSStringFromCGSize(view.bounds.size)]);
         return nil;
     }
@@ -254,7 +324,7 @@ static NSDictionary *CHMediaRow(UIView *view, UIScrollView *list, NSDictionary *
         [view drawViewHierarchyInRect:CGRectOffset(view.bounds, -box.origin.x, -box.origin.y) afterScreenUpdates:NO];
     }];
     BOOL ready = CHHasContent(image);
-    CHNote([NSString stringWithFormat:@"%@ %@: khung %@, có hình=%d, có mã=%d", view.class, NSStringFromCGSize(view.bounds.size), NSStringFromCGRect(box), ready, known[@"i"] != nil]);
+    CHNote([NSString stringWithFormat:@"%@ %@: " @"%@ %@, có hình=%d, có mã=%d", view.class, NSStringFromCGSize(view.bounds.size), how, NSStringFromCGRect(box), ready, known[@"i"] != nil]);
     if (!ready) return nil;           // chưa tải xong, còn khung trống
     NSMutableDictionary *row = known ? known.mutableCopy : [@{@"x": CH_MEDIA_TEXT} mutableCopy];
     if (!known) {
@@ -293,7 +363,7 @@ void CHReadHistory(NSString *app, NSString *name, NSNumber *group, UIViewControl
     for (UIView *view in views) {
         NSDictionary *row = direct ? direct(view) : CHGuessRow(view, list);
         int budget = 300;
-        BOOL media = [row[@"x"] isEqual:CH_MEDIA_TEXT] || CHHasBigImage(view, 0, &budget);
+        BOOL media = [row[@"x"] hasPrefix:CH_MEDIA_TEXT] || [row[@"x"] hasPrefix:CH_FILE_MARK] || CHHasBigImage(view, 0, &budget);
         if (media && repeats > 0) {
             CGRect frame = [view convertRect:view.bounds toView:list], seen = CGRectIntersection(frame, list.bounds);
             BOOL enough = seen.size.height >= frame.size.height * 0.9 || frame.size.height > list.bounds.size.height * 0.7;

@@ -8,3 +8,6 @@ BOOL CHZaloIsGroup(UIViewController *controller);
 
 // Đọc các tin đang hiện và gộp vào file. group: nil nếu không biết.
 void CHReadHistory(NSString *app, NSString *name, NSNumber *group, UIViewController *controller, NSDictionary *(^direct)(UIView *row));
+
+// Ghi vào file dò lỗi, tối đa 40 dòng mỗi lần mở app. Không ghi nội dung tin.
+void CHNote(NSString *line);

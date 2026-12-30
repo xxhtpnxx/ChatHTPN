@@ -472,7 +472,7 @@ static NSArray<CHMessage *> *CHLoadRows(NSString *path) {
 
 // Cùng một tin có thể vừa đến bằng thông báo vừa đọc được trong app, giờ lệch nhau một chút.
 static BOOL CHAboutPicture(NSString *text) {
-    return text.length < 80 && [text rangeOfString:@"^\\[|ảnh|hình|sticker|nhãn dán|file|tệp|video|photo|image|attachment" options:NSRegularExpressionSearch | NSCaseInsensitiveSearch].location != NSNotFound;
+    return text.length < 80 && [text rangeOfString:@"^\\[|^📎|ảnh|hình|sticker|nhãn dán|file|tệp|video|photo|image|attachment" options:NSRegularExpressionSearch | NSCaseInsensitiveSearch].location != NSNotFound;
 }
 
 static BOOL CHSameMessage(CHMessage *a, CHMessage *b) {
