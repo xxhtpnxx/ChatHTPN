@@ -7,6 +7,7 @@
 @property (nonatomic, strong) NSDate *date;         // có thể nil với tin cũ đọc từ app
 @property (nonatomic) BOOL mine;
 @property (nonatomic, copy) NSString *imagePath;    // ảnh, file, sticker chụp từ app
+@property (nonatomic) double seenAt;                // lúc thấy trong app, 0 nếu đến từ thông báo
 @property (nonatomic, strong) UIImage *image;       // ảnh kèm thông báo
 @end
 

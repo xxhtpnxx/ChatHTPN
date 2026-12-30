@@ -66,8 +66,33 @@ BOOL CHDeviceLocked(void) {
     return state != 0;
 }
 
+static BOOL CHGetFlag(id object, NSString *selectorName) {
+    SEL selector = NSSelectorFromString(selectorName);
+    if (![object respondsToSelector:selector]) return NO;
+    NSMethodSignature *signature = [object methodSignatureForSelector:selector];
+    char type = signature.methodReturnType[0];
+    if (signature.numberOfArguments != 2 || (type != 'B' && type != 'c')) return NO;
+    return ((BOOL (*)(id, SEL))objc_msgSend)(object, selector);
+}
+
 NSString *CHFrontmostApp(void) {
-    return CHString(CHGet(CHGet(UIApplication.sharedApplication, @"_accessibilityFrontMostApplication"), @"bundleIdentifier"));
+    UIApplication *springboard = UIApplication.sharedApplication;
+    if (CHGetFlag(springboard, @"isShowingHomescreen")) return nil;
+    return CHString(CHGet(CHGet(springboard, @"_accessibilityFrontMostApplication"), @"bundleIdentifier"));
+}
+
+void CHLogMethods(id object, NSString *pattern) {
+    NSMutableArray *names = [NSMutableArray array];
+    for (Class c = object_getClass(object); c && c != NSObject.class; c = class_getSuperclass(c)) {
+        unsigned int count = 0;
+        Method *methods = class_copyMethodList(c, &count);
+        for (unsigned int i = 0; i < count; i++) {
+            NSString *name = NSStringFromSelector(method_getName(methods[i]));
+            if ([name rangeOfString:pattern options:NSRegularExpressionSearch | NSCaseInsensitiveSearch].location != NSNotFound) [names addObject:name];
+        }
+        free(methods);
+    }
+    CHLog(@"Hàm của %@: %@", [object class], [names componentsJoinedByString:@", "]);
 }
 
 NSString *CHAppName(NSString *bundleID) {

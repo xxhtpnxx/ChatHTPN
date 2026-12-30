@@ -93,6 +93,7 @@ static void CHStoreRows(NSString *app, NSString *name, NSNumber *group, NSArray 
                 BOOL there = (![row[@"again"] boolValue] && [files fileExistsAtPath:target]) || [picture writeToFile:target options:NSDataWritingAtomic | NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication error:nil];
                 if (there) copy[@"p"] = target.lastPathComponent;
             }
+            copy[@"c"] = @(NSDate.date.timeIntervalSince1970);     // lúc thấy trong app
             [clean addObject:copy];
         }
         NSArray *merged = clean.count ? CHMerge(saved, clean) : nil;

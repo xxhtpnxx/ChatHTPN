@@ -773,8 +773,11 @@ static UIColor *CHColor(uint32_t rgb) {
 - (BOOL)textFieldShouldBeginEditing:(UITextField *)field {
     if (_localTyping) return YES;
     if (!CHFrontmostApp()) {
-        [self typeHere];
-        return NO;
+        // Ở màn hình chính: để ô nhập nhận bàn phím theo cách bình thường.
+        _localTyping = YES;
+        if (!_window.isKeyWindow) [_window makeKeyWindow];
+        [self checkKeyboard:0];
+        return YES;
     }
     [self askRemoteWithText:field.text];
     return NO;
@@ -803,24 +806,57 @@ static UIColor *CHColor(uint32_t rgb) {
     });
 }
 
-// Gõ ngay trong khung. Bàn phím không lên thì chuyển sang ô nhập của hệ thống.
+- (id)focusCoordinator {
+    return CHGet(UIApplication.sharedApplication, @"keyboardFocusCoordinator") ?: CHGet((id)NSClassFromString(@"SBKeyboardFocusCoordinator"), @"sharedInstance");
+}
+
 - (void)typeHere {
-    static BOOL failedBefore;
-    if (failedBefore) {
-        [self typeInPrompt];
-        return;
-    }
     _localTyping = YES;
     [_window makeKeyWindow];
-    id coordinator = CHGet(UIApplication.sharedApplication, @"keyboardFocusCoordinator") ?: CHGet((id)NSClassFromString(@"SBKeyboardFocusCoordinator"), @"sharedInstance");
-    SEL arbitrate = NSSelectorFromString(@"requestArbitrationForSBWindowScene:forReason:");
-    if ([coordinator respondsToSelector:arbitrate]) ((void (*)(id, SEL, id, id))objc_msgSend)(coordinator, arbitrate, _window.windowScene, @"ChatHTPN");
     [_field becomeFirstResponder];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        if (!self->_open || self->_keyboard > 0 || !self->_localTyping) return;
-        CHLog(@"Bàn phím không lên tại chỗ, dùng ô nhập hệ thống");
-        failedBefore = YES;
-        [self typeInPrompt];
+    [self checkKeyboard:0];
+}
+
+- (BOOL)keyboardShown {
+    if (_keyboard > 0) return YES;
+    Class keyboard = NSClassFromString(@"UIKeyboard");
+    SEL shown = NSSelectorFromString(@"isOnScreen");
+    if (![keyboard respondsToSelector:shown] || !((BOOL (*)(id, SEL))objc_msgSend)(keyboard, shown)) return NO;
+    // Có bàn phím mà không nhận được khung của nó: ước lượng để khung chat không bị che.
+    _keyboard = round(self.screen.size.height * 0.39);
+    [UIView animateWithDuration:0.2 animations:^{ [self layoutOpen]; }];
+    [self scrollToEnd];
+    return YES;
+}
+
+// Bàn phím chưa lên thì thử lần lượt vài cách. Hết cách mới dùng hộp nhập của hệ thống.
+- (void)checkKeyboard:(int)step {
+    double waits[] = {0.7, 0.7, 0.9};
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(waits[step] * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (!self->_open || !self->_localTyping || self->_prompting) return;
+        if ([self keyboardShown]) {
+            if (step > 0) CHLog(@"Bàn phím lên ở cách %d", step + 1);
+            return;
+        }
+        CHLog(@"Bàn phím chưa lên, cách %d: cửa sổ chính=%d, ô nhập=%d, scene=%@ (%ld), cửa sổ chính của scene=%@", step + 1, self->_window.isKeyWindow, self->_field.isFirstResponder,
+              [self->_window.windowScene class], (long)self->_window.windowScene.activationState, [self->_window.windowScene.keyWindow class]);
+        if (step == 2) {
+            CHLogMethods([self focusCoordinator], @"focus|arbitrat|lock|scene");
+            [self typeInPrompt];
+            return;
+        }
+        [self->_field resignFirstResponder];
+        if (step == 0) {
+            [self->_window resignKeyWindow];
+            [self->_window makeKeyAndVisible];
+        } else {
+            id coordinator = [self focusCoordinator];
+            SEL arbitrate = NSSelectorFromString(@"requestArbitrationForSBWindowScene:forReason:");
+            if ([coordinator respondsToSelector:arbitrate]) ((void (*)(id, SEL, id, id))objc_msgSend)(coordinator, arbitrate, self->_window.windowScene, @"ChatHTPN");
+        }
+        self->_localTyping = YES;
+        [self->_field becomeFirstResponder];
+        [self checkKeyboard:step + 1];
     });
 }
 
@@ -931,7 +967,7 @@ static UIColor *CHColor(uint32_t rgb) {
 #pragma mark Bàn phím và bảng
 
 - (void)keyboardMoved:(NSNotification *)note {
-    if (!_open || !_field.isFirstResponder) return;
+    if (!_open || _remote || !(_field.isFirstResponder || _localTyping)) return;
     CGRect frame = [note.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
     _keyboard = MAX(0, self.screen.size.height - frame.origin.y);
     [self moveForKeyboard:note];

@@ -9,7 +9,8 @@ NSString *CHString(id value);
 void CHLog(NSString *format, ...) NS_FORMAT_FUNCTION(1, 2);
 
 BOOL CHDeviceLocked(void);
-NSString *CHFrontmostApp(void);
+NSString *CHFrontmostApp(void);               // nil khi đang ở màn hình chính
+void CHLogMethods(id object, NSString *pattern);        // ghi tên các hàm khớp mẫu, để dò lỗi
 NSString *CHAppName(NSString *bundleID);
 UIImage *CHAppIcon(NSString *bundleID);
 void CHOpenApp(NSString *bundleID);

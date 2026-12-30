@@ -114,6 +114,21 @@ static NSArray *CHContexts(id request) {
     return contexts;
 }
 
+// Ảnh đính kèm thông báo, nếu app có gửi.
+static UIImage *CHAttachedPicture(id request) {
+    id content = CHGet(CHGet(CHGet(request, @"userNotification"), @"request"), @"content");
+    NSArray *attachments = CHGet(content, @"attachments");
+    if (![attachments isKindOfClass:NSArray.class]) return nil;
+    for (id item in attachments) {
+        NSURL *url = CHGet(item, @"URL");
+        if (![url isKindOfClass:NSURL.class] || !url.isFileURL) continue;
+        UIImage *image = [UIImage imageWithContentsOfFile:url.path];
+        CHLog(@"  tệp đính kèm %@: đọc được=%d", url.pathExtension, image != nil);
+        if (image) return image;
+    }
+    return nil;
+}
+
 static UIImage *CHSenderAvatar(id request) {
     for (id context in CHContexts(request)) {
         id owners[] = {context, CHGet(context, @"sender")};
@@ -157,31 +172,35 @@ static BOOL CHTrustedHost(NSString *host) {
 }
 
 // Tìm link ảnh đại diện trong dữ liệu đi kèm thông báo, chỉ nhận máy chủ ảnh của Zalo và Facebook.
-static NSURL *CHFaceLink(id value, NSString *key, int depth) {
+static NSURL *CHLinkIn(id value, NSString *key, int depth, NSString *good, NSString *bad) {
     if (depth > 6) return nil;
     if ([value isKindOfClass:NSDictionary.class]) {
         for (id name in value) {
-            NSURL *url = CHFaceLink([value objectForKey:name], [name description], depth + 1);
+            NSURL *url = CHLinkIn([value objectForKey:name], [name description], depth + 1, good, bad);
             if (url) return url;
         }
     } else if ([value isKindOfClass:NSArray.class]) {
         for (id item in value) {
-            NSURL *url = CHFaceLink(item, key, depth + 1);
+            NSURL *url = CHLinkIn(item, key, depth + 1, good, bad);
             if (url) return url;
         }
     } else if ([value isKindOfClass:NSString.class] && [value length] < 20000) {
         if ([value hasPrefix:@"{"] || [value hasPrefix:@"["]) {
             id inner = [NSJSONSerialization JSONObjectWithData:[value dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
-            return inner ? CHFaceLink(inner, key, depth + 1) : nil;
+            return inner ? CHLinkIn(inner, key, depth + 1, good, bad) : nil;
         }
         if (![value hasPrefix:@"https://"]) return nil;
         NSURL *url = [NSURL URLWithString:value];
         if (!url.host || !CHTrustedHost(url.host.lowercaseString)) return nil;
         NSString *hint = [NSString stringWithFormat:@"%@ %@", key, url.host].lowercaseString;
-        for (NSString *word in @[@"ava", @"profile", @"sender", @"pic", @"icon"]) if ([hint containsString:word]) return url;
+        if (bad && [hint rangeOfString:bad options:NSRegularExpressionSearch].location != NSNotFound) return nil;
+        if ([hint rangeOfString:good options:NSRegularExpressionSearch].location != NSNotFound) return url;
     }
     return nil;
 }
+
+static NSURL *CHFaceLink(id value) { return CHLinkIn(value, @"", 0, @"ava|profile|sender|pic|icon", nil); }
+static NSURL *CHPictureLink(id value) { return CHLinkIn(value, @"", 0, @"photo|image|img|thumb|media|href|attach|preview|sticker", @"ava|profile|sender|icon"); }
 
 // Ghi tên các trường (không ghi giá trị) để biết app gửi gì kèm thông báo. Mỗi app một lần.
 static void CHKeys(id value, NSString *path, NSMutableArray *out, int depth) {
@@ -326,6 +345,7 @@ static NSString *CHNamePrefix(NSString *text) {
         UIImage *image = message.image ? nil : CHGet(content, field);
         if ([image isKindOfClass:UIImage.class] && image.size.width >= 40) message.image = image;
     }
+    if (!hidden && !message.image) message.image = CHAttachedPicture(request);
     if (![CHPrefs allowsChat:key group:chat.group] && ![_chats containsObject:chat]) {
         CHLog(@"Bỏ qua tin từ %@ theo bộ lọc, nhóm=%d", app, chat.group);
         return;
@@ -336,6 +356,7 @@ static NSString *CHNamePrefix(NSString *text) {
     if (!hidden) [self save:message of:chat];
     [self drawGroupFace:chat with:message];
     [self add:message to:chat];
+    if (!hidden && !message.image && CHAboutPicture(message.text)) [self fetchPicture:message of:chat request:request];
     CHLog(@"  có dòng phụ=%d, nhóm=%d, có ảnh kèm=%d, có thông báo gốc=%d", group != nil, chat.group, message.image != nil, CHGet(request, @"userNotification") != nil);
 
     @try { CHDescribe(request, app); } @catch (NSException *exception) { CHLog(@"Mô tả lỗi: %@", exception); }
@@ -442,6 +463,7 @@ static NSArray<CHMessage *> *CHLoadRows(NSString *path) {
         message.mine = [row[@"m"] boolValue];
         NSString *picture = [row[@"p"] lastPathComponent];
         if ([picture hasSuffix:@".m.jpg"]) message.imagePath = [kCHFolder stringByAppendingPathComponent:picture];
+        message.seenAt = [row[@"c"] isKindOfClass:NSNumber.class] ? [row[@"c"] doubleValue] : 0;
         if (row[@"t"]) message.date = [NSDate dateWithTimeIntervalSince1970:[row[@"t"] doubleValue]];
         [out addObject:message];
     }
@@ -449,14 +471,17 @@ static NSArray<CHMessage *> *CHLoadRows(NSString *path) {
 }
 
 // Cùng một tin có thể vừa đến bằng thông báo vừa đọc được trong app, giờ lệch nhau một chút.
+static BOOL CHAboutPicture(NSString *text) {
+    return text.length < 80 && [text rangeOfString:@"^\\[|ảnh|hình|sticker|nhãn dán|file|tệp|video|photo|image|attachment" options:NSRegularExpressionSearch | NSCaseInsensitiveSearch].location != NSNotFound;
+}
+
 static BOOL CHSameMessage(CHMessage *a, CHMessage *b) {
     if (a.mine != b.mine) return NO;
     if (a.imagePath && b.imagePath) return [a.imagePath isEqualToString:b.imagePath];
     if (a.imagePath || b.imagePath) {
         // Thông báo ghi "[Hình ảnh]" hay "đã gửi một ảnh", còn trong app là chính tấm ảnh đó.
         NSString *text = a.imagePath ? b.text : a.text;
-        BOOL about = [text rangeOfString:@"^\\[|ảnh|hình|sticker|nhãn dán|file|tệp|video|photo|attachment" options:NSRegularExpressionSearch | NSCaseInsensitiveSearch].location != NSNotFound;
-        return about && text.length < 80 && a.date && b.date && fabs([a.date timeIntervalSinceDate:b.date]) < 120;
+        return CHAboutPicture(text) && a.date && b.date && fabs([a.date timeIntervalSinceDate:b.date]) < 120;
     }
     if (![a.text isEqualToString:b.text] && ![a.text hasSuffix:[@": " stringByAppendingString:b.text]] && ![b.text hasSuffix:[@": " stringByAppendingString:a.text]]) return NO;
     return !a.date || !b.date || fabs([a.date timeIntervalSinceDate:b.date]) < 120;
@@ -470,11 +495,33 @@ static BOOL CHContains(NSArray<CHMessage *> *list, CHMessage *message) {
     return NO;
 }
 
+// Messenger không cho biết giờ gửi của từng ảnh. Dòng "Đã gửi ảnh cho bạn" được thay bằng ảnh
+// nằm cuối đoạn chat, tính từ dưới lên, và chỉ nhận ảnh thấy được sau khi thông báo đó đến.
+static void CHFillPictures(CHChat *chat, NSMutableArray<CHMessage *> *saved) {
+    NSInteger at = (NSInteger)chat.messages.count - 1;
+    for (NSInteger i = (NSInteger)saved.count - 1; i >= 0; i--) {
+        CHMessage *picture = saved[i];
+        if (picture.date) return;
+        if (picture.mine || !picture.imagePath) continue;
+        while (at >= 0) {
+            CHMessage *line = chat.messages[at];
+            if (!line.mine && line.date && !line.imagePath && !line.image && CHAboutPicture(line.text)) break;
+            at--;
+        }
+        if (at < 0) return;
+        CHMessage *line = chat.messages[at--];
+        if (picture.seenAt < line.date.timeIntervalSince1970) return;
+        line.imagePath = picture.imagePath;
+    }
+}
+
 - (void)prepareOlder:(CHChat *)chat {
     if (chat.olderLoaded || [chat.app isEqualToString:kTestApp]) return;
     NSMutableArray<CHMessage *> *all = [NSMutableArray array];
     BOOL timed = YES;
-    for (CHMessage *message in CHLoadRows(CHChatFile(chat.app, chat.title, @".a.json"))) {
+    NSMutableArray<CHMessage *> *seen = [CHLoadRows(CHChatFile(chat.app, chat.title, @".a.json")) mutableCopy];
+    CHFillPictures(chat, seen);
+    for (CHMessage *message in seen) {
         if (!message.date) timed = NO;
         if (!CHContains(chat.messages, message)) [all addObject:message];
     }
@@ -542,6 +589,22 @@ static BOOL CHContains(NSArray<CHMessage *> *list, CHMessage *message) {
     });
 }
 
+- (void)fetchPicture:(CHMessage *)message of:(CHChat *)chat request:(id)request {
+    NSURL *url = CHPictureLink(CHUserInfo(request));
+    CHLog(@"  tin có ảnh, link trong thông báo=%d", url != nil);
+    if (!url) return;
+    [[NSURLSession.sharedSession dataTaskWithURL:url completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        BOOL ok = [response isKindOfClass:NSHTTPURLResponse.class] && ((NSHTTPURLResponse *)response).statusCode == 200 && data.length < 12 * 1024 * 1024;
+        UIImage *image = ok ? [UIImage imageWithData:data] : nil;
+        CHLog(@"  tải ảnh trong tin: %d", image != nil);
+        if (!image) return;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            message.image = image;
+            [self changed:nil];
+        });
+    }] resume];
+}
+
 - (void)findFaceFor:(CHChat *)chat request:(id)request {
     if (chat.realAvatar) return;
     NSString *source = @"thông báo";
@@ -557,7 +620,7 @@ static BOOL CHContains(NSArray<CHMessage *> *list, CHMessage *message) {
         return;
     }
     // Nhóm: link trong thông báo có thể là ảnh người gửi chứ không phải ảnh nhóm.
-    NSURL *url = CHString(CHGet(CHGet(request, @"content"), @"subtitle")) ? nil : CHFaceLink(CHUserInfo(request), @"", 0);
+    NSURL *url = CHString(CHGet(CHGet(request, @"content"), @"subtitle")) ? nil : CHFaceLink(CHUserInfo(request));
     if (!url) return;
     [[NSURLSession.sharedSession dataTaskWithURL:url completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
         BOOL ok = [response isKindOfClass:NSHTTPURLResponse.class] && ((NSHTTPURLResponse *)response).statusCode == 200 && data.length < 4 * 1024 * 1024;
