@@ -113,6 +113,7 @@ void CHOpenApp(NSString *bundleID) {
 
 static BOOL sEnabled = YES;
 static CGFloat sSize = 58;
+static NSInteger sTheme = 0;
 static NSSet<NSString *> *sApps;
 
 @implementation CHPrefs
@@ -132,6 +133,9 @@ static NSSet<NSString *> *sApps;
     id size = [self valueFor:@"size"];
     sSize = [size isKindOfClass:NSNumber.class] ? MIN(MAX([size doubleValue], 44), 76) : 58;
 
+    id theme = [self valueFor:@"theme"];
+    sTheme = [theme respondsToSelector:@selector(integerValue)] ? MIN(MAX([theme integerValue], 0), 2) : 0;
+
     NSMutableSet *apps = [NSMutableSet set];
     if ([self flag:@"zalo" fallback:YES]) [apps addObject:@"vn.com.vng.zingalo"];
     if ([self flag:@"messenger" fallback:YES]) [apps addObject:@"com.facebook.Messenger"];
@@ -146,6 +150,7 @@ static NSSet<NSString *> *sApps;
 }
 
 + (BOOL)enabled { return sEnabled; }
++ (NSInteger)theme { return sTheme; }
 + (CGFloat)bubbleSize { return sSize; }
 + (BOOL)allowsApp:(NSString *)bundleID { return bundleID && [sApps containsObject:bundleID]; }
 

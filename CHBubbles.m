@@ -2,6 +2,23 @@
 #import "CHStore.h"
 #import "CHUtil.h"
 
+#pragma mark - Màu
+
+typedef struct { uint32_t card, header, headerText, headerSub, text, sub, incoming, mine, mineText, line, field, accent; BOOL dark; } CHTheme;
+
+static CHTheme CHCurrentTheme(void) {
+    static const CHTheme themes[] = {
+        {0x1C1C20, 0x26262B, 0xF4F4F6, 0xA2A2AB, 0xF4F4F6, 0xA2A2AB, 0x34343B, 0x2F7DF6, 0xFFFFFF, 0x38383F, 0x2A2A30, 0x2F7DF6, YES},
+        {0xFFFFFF, 0x0B6EF0, 0xFFFFFF, 0xE2EEFF, 0x14171C, 0x5C6570, 0xEEF1F5, 0xD8EBFF, 0x0C2F57, 0xE1E5EA, 0xEEF1F5, 0x2F7DF6, NO},
+        {0x0D0D10, 0x0D0D10, 0xF6F5FA, 0xA29FB0, 0xF6F5FA, 0xA29FB0, 0x26242E, 0x7A4DF3, 0xFFFFFF, 0x26242E, 0x26242E, 0x7A4DF3, YES},
+    };
+    return themes[CHPrefs.theme];
+}
+
+static UIColor *CHColor(uint32_t rgb) {
+    return [UIColor colorWithRed:(rgb >> 16 & 255) / 255.0 green:(rgb >> 8 & 255) / 255.0 blue:(rgb & 255) / 255.0 alpha:1];
+}
+
 #pragma mark - Hình tròn avatar
 
 @interface CHHead : UIControl
@@ -67,65 +84,83 @@
 #pragma mark - Ô tin nhắn
 
 @interface CHMessageCell : UITableViewCell
-- (void)showMessage:(CHMessage *)message;
+- (void)showMessage:(CHMessage *)message after:(CHMessage *)previous;
 @end
 
 @implementation CHMessageCell {
     UIView *_bubble;
     UILabel *_sender, *_text, *_time;
-    NSLayoutConstraint *_left, *_right;
+    NSLayoutConstraint *_left, *_right, *_timeHeight, *_gap;
 }
 
 - (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)identifier {
     if ((self = [super initWithStyle:style reuseIdentifier:identifier])) {
         self.backgroundColor = UIColor.clearColor;
         self.selectionStyle = UITableViewCellSelectionStyleNone;
+        _time = [UILabel new];
+        _time.font = [UIFont systemFontOfSize:11];
+        _time.textAlignment = NSTextAlignmentCenter;
         _bubble = [UIView new];
-        _bubble.layer.cornerRadius = 16;
+        _bubble.layer.cornerRadius = 18;
+        _bubble.layer.cornerCurve = kCACornerCurveContinuous;
         _sender = [UILabel new];
         _sender.font = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
-        _sender.textColor = UIColor.secondaryLabelColor;
         _text = [UILabel new];
         _text.font = [UIFont systemFontOfSize:16];
         _text.numberOfLines = 0;
-        _time = [UILabel new];
-        _time.font = [UIFont systemFontOfSize:10];
-        UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[_sender, _text, _time]];
+        UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[_sender, _text]];
         stack.axis = UILayoutConstraintAxisVertical;
         stack.spacing = 2;
-        _bubble.translatesAutoresizingMaskIntoConstraints = NO;
-        stack.translatesAutoresizingMaskIntoConstraints = NO;
-        [self.contentView addSubview:_bubble];
-        [_bubble addSubview:stack];
+        for (UIView *view in @[_time, _bubble, stack]) view.translatesAutoresizingMaskIntoConstraints = NO;
         UIView *box = self.contentView;
+        [box addSubview:_time];
+        [box addSubview:_bubble];
+        [_bubble addSubview:stack];
         _left = [_bubble.leadingAnchor constraintEqualToAnchor:box.leadingAnchor constant:12];
         _right = [_bubble.trailingAnchor constraintEqualToAnchor:box.trailingAnchor constant:-12];
+        _timeHeight = [_time.heightAnchor constraintEqualToConstant:0];
+        _gap = [_bubble.topAnchor constraintEqualToAnchor:_time.bottomAnchor constant:2];
+        NSLayoutConstraint *bottom = [_bubble.bottomAnchor constraintEqualToAnchor:box.bottomAnchor constant:-2];
+        bottom.priority = 999;
         [NSLayoutConstraint activateConstraints:@[
-            [_bubble.topAnchor constraintEqualToAnchor:box.topAnchor constant:3],
-            [_bubble.bottomAnchor constraintEqualToAnchor:box.bottomAnchor constant:-3],
-            [_bubble.widthAnchor constraintLessThanOrEqualToAnchor:box.widthAnchor multiplier:0.78],
-            [stack.leadingAnchor constraintEqualToAnchor:_bubble.leadingAnchor constant:12],
-            [stack.trailingAnchor constraintEqualToAnchor:_bubble.trailingAnchor constant:-12],
-            [stack.topAnchor constraintEqualToAnchor:_bubble.topAnchor constant:8],
-            [stack.bottomAnchor constraintEqualToAnchor:_bubble.bottomAnchor constant:-7]
+            [_time.topAnchor constraintEqualToAnchor:box.topAnchor],
+            [_time.leadingAnchor constraintEqualToAnchor:box.leadingAnchor],
+            [_time.trailingAnchor constraintEqualToAnchor:box.trailingAnchor],
+            _timeHeight, _gap, bottom,
+            [_bubble.widthAnchor constraintLessThanOrEqualToAnchor:box.widthAnchor multiplier:0.76],
+            [stack.leadingAnchor constraintEqualToAnchor:_bubble.leadingAnchor constant:13],
+            [stack.trailingAnchor constraintEqualToAnchor:_bubble.trailingAnchor constant:-13],
+            [stack.topAnchor constraintEqualToAnchor:_bubble.topAnchor constant:9],
+            [stack.bottomAnchor constraintEqualToAnchor:_bubble.bottomAnchor constant:-9]
         ]];
     }
     return self;
 }
 
-- (void)showMessage:(CHMessage *)message {
-    static NSDateFormatter *formatter;
-    if (!formatter) {
-        formatter = [NSDateFormatter new];
-        formatter.dateFormat = @"HH:mm";
+- (void)showMessage:(CHMessage *)message after:(CHMessage *)previous {
+    static NSDateFormatter *today, *older;
+    if (!today) {
+        today = [NSDateFormatter new];
+        today.dateFormat = @"'Hôm nay' HH:mm";
+        older = [NSDateFormatter new];
+        older.dateFormat = @"dd/MM HH:mm";
     }
+    CHTheme theme = CHCurrentTheme();
+    // Chỉ hiện giờ ở tin đầu, hoặc khi cách tin trước từ 5 phút.
+    BOOL showTime = !previous || [message.date timeIntervalSinceDate:previous.date] >= 300;
+    NSDateFormatter *formatter = [NSCalendar.currentCalendar isDateInToday:message.date] ? today : older;
+    _time.text = showTime ? [formatter stringFromDate:message.date] : nil;
+    _time.textColor = CHColor(theme.sub);
+    _timeHeight.constant = showTime ? 28 : 0;
+    _gap.constant = !showTime && previous.mine != message.mine ? 9 : 2;
+
+    BOOL sameSender = !showTime && !previous.mine && [previous.sender isEqualToString:message.sender ?: @""];
     _sender.text = message.sender;
-    _sender.hidden = message.sender == nil;
+    _sender.hidden = message.sender == nil || sameSender;
+    _sender.textColor = CHColor(theme.sub);
     _text.text = message.text;
-    _time.text = [formatter stringFromDate:message.date];
-    _bubble.backgroundColor = message.mine ? UIColor.systemBlueColor : UIColor.secondarySystemFillColor;
-    _text.textColor = message.mine ? UIColor.whiteColor : UIColor.labelColor;
-    _time.textColor = message.mine ? [UIColor colorWithWhite:1 alpha:0.75] : UIColor.secondaryLabelColor;
+    _text.textColor = CHColor(message.mine ? theme.mineText : theme.text);
+    _bubble.backgroundColor = CHColor(message.mine ? theme.mine : theme.incoming);
     // Tắt cả hai trước để không có lúc nào bong bóng bị ép vào hai mép.
     _left.active = NO;
     _right.active = NO;
@@ -158,10 +193,11 @@
     CGPoint _center, _grab;
     BOOL _placed, _open, _overTrash, _sending;
 
-    UIView *_dim, *_card;
+    UIView *_dim, *_card, *_header, *_headerLine, *_inputLine;
     UIScrollView *_row;
-    UILabel *_title, *_note;
-    UIButton *_openButton, *_closeButton, *_send;
+    UIImageView *_face;
+    UILabel *_title, *_appName, *_note;
+    UIButton *_minButton, *_openButton, *_closeButton, *_send;
     UITableView *_table;
     UITextField *_field;
     CHChat *_current;
@@ -231,6 +267,34 @@
     return YES;
 }
 
+- (UIButton *)buttonWithSymbol:(NSString *)symbol label:(NSString *)label action:(SEL)action {
+    UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
+    UIImageSymbolConfiguration *size = [UIImageSymbolConfiguration configurationWithPointSize:18 weight:UIImageSymbolWeightMedium];
+    [button setImage:[UIImage systemImageNamed:symbol withConfiguration:size] forState:UIControlStateNormal];
+    button.accessibilityLabel = label;
+    [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+    return button;
+}
+
+- (void)applyTheme {
+    CHTheme theme = CHCurrentTheme();
+    _card.overrideUserInterfaceStyle = theme.dark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
+    _card.backgroundColor = CHColor(theme.card);
+    _header.backgroundColor = CHColor(theme.header);
+    _headerLine.backgroundColor = _inputLine.backgroundColor = CHColor(theme.line);
+    _title.textColor = CHColor(theme.headerText);
+    _appName.textColor = CHColor(theme.headerSub);
+    for (UIButton *button in @[_minButton, _openButton, _closeButton]) button.tintColor = CHColor(theme.headerText);
+    _note.textColor = CHColor(theme.sub);
+    _field.backgroundColor = CHColor(theme.field);
+    _field.textColor = CHColor(theme.text);
+    _field.tintColor = CHColor(theme.accent);
+    _field.attributedPlaceholder = [[NSAttributedString alloc] initWithString:@"Nhập tin nhắn"
+                                                                   attributes:@{NSForegroundColorAttributeName: CHColor(theme.sub)}];
+    _field.keyboardAppearance = theme.dark ? UIKeyboardAppearanceDark : UIKeyboardAppearanceLight;
+    _send.backgroundColor = CHColor(theme.accent);
+}
+
 - (void)buildCardIn:(UIView *)view {
     _dim = [UIView new];
     _dim.backgroundColor = [UIColor colorWithWhite:0 alpha:0.35];
@@ -239,22 +303,26 @@
     _row.showsHorizontalScrollIndicator = NO;
     _row.clipsToBounds = NO;
 
-    _card = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThickMaterial]];
-    _card.layer.cornerRadius = 22;
+    _card = [UIView new];
+    _card.layer.cornerRadius = 24;
     _card.layer.cornerCurve = kCACornerCurveContinuous;
     _card.clipsToBounds = YES;
-    UIView *box = ((UIVisualEffectView *)_card).contentView;
+    UIView *box = _card;
+    _header = [UIView new];
+    _headerLine = [UIView new];
+    _inputLine = [UIView new];
 
+    _face = [UIImageView new];
+    _face.contentMode = UIViewContentModeScaleAspectFill;
+    _face.clipsToBounds = YES;
+    _face.layer.cornerRadius = 19;
     _title = [UILabel new];
-    _title.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
-    _openButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_openButton setTitle:@"Mở app" forState:UIControlStateNormal];
-    [_openButton addTarget:self action:@selector(openCurrent) forControlEvents:UIControlEventTouchUpInside];
-    _closeButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_closeButton setImage:[UIImage systemImageNamed:@"trash"] forState:UIControlStateNormal];
-    _closeButton.tintColor = UIColor.secondaryLabelColor;
-    _closeButton.accessibilityLabel = @"Xoá bong bóng này";
-    [_closeButton addTarget:self action:@selector(removeCurrent) forControlEvents:UIControlEventTouchUpInside];
+    _title.font = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
+    _appName = [UILabel new];
+    _appName.font = [UIFont systemFontOfSize:12];
+    _minButton = [self buttonWithSymbol:@"chevron.down" label:@"Thu gọn" action:@selector(collapse)];
+    _openButton = [self buttonWithSymbol:@"arrow.up.forward.app" label:@"Mở app" action:@selector(openCurrent)];
+    _closeButton = [self buttonWithSymbol:@"trash" label:@"Xoá bong bóng này" action:@selector(removeCurrent)];
 
     _table = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];
     _table.backgroundColor = UIColor.clearColor;
@@ -262,30 +330,26 @@
     _table.dataSource = self;
     _table.rowHeight = UITableViewAutomaticDimension;
     _table.estimatedRowHeight = 56;
+    _table.contentInset = UIEdgeInsetsMake(8, 0, 10, 0);
     _table.allowsSelection = NO;
     _table.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
     [_table registerClass:CHMessageCell.class forCellReuseIdentifier:@"message"];
 
     _note = [UILabel new];
     _note.font = [UIFont systemFontOfSize:12];
-    _note.textColor = UIColor.secondaryLabelColor;
     _note.textAlignment = NSTextAlignmentCenter;
     _note.numberOfLines = 2;
     _field = [UITextField new];
-    _field.placeholder = @"Nhập tin nhắn";
-    _field.backgroundColor = UIColor.tertiarySystemFillColor;
-    _field.layer.cornerRadius = 19;
-    _field.leftView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 14, 1)];
+    _field.layer.cornerRadius = 20;
+    _field.leftView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 16, 1)];
     _field.leftViewMode = UITextFieldViewModeAlways;
     _field.returnKeyType = UIReturnKeySend;
     _field.delegate = self;
-    _send = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_send setImage:[UIImage systemImageNamed:@"arrow.up.circle.fill"
-                            withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:28]] forState:UIControlStateNormal];
-    _send.accessibilityLabel = @"Gửi";
-    [_send addTarget:self action:@selector(sendReply) forControlEvents:UIControlEventTouchUpInside];
+    _send = [self buttonWithSymbol:@"arrow.up" label:@"Gửi" action:@selector(sendReply)];
+    _send.tintColor = UIColor.whiteColor;
+    _send.layer.cornerRadius = 20;
 
-    for (UIView *item in @[_title, _openButton, _closeButton, _table, _note, _field, _send]) [box addSubview:item];
+    for (UIView *item in @[_header, _headerLine, _table, _inputLine, _note, _field, _send, _minButton, _face, _title, _appName, _openButton, _closeButton]) [box addSubview:item];
     for (UIView *item in @[_dim, _row, _card]) {
         item.hidden = YES;
         [view addSubview:item];
@@ -428,11 +492,14 @@
     }
     _row.contentSize = CGSizeMake(x, side);
 
+    [self applyTheme];
     _title.text = _current.title;
+    _appName.text = CHAppName(_current.app);
+    _face.image = _current.avatar;
     BOOL reply = _current.canReply;
     _field.hidden = _send.hidden = !reply;
     if (!_sending) {
-        _note.text = reply ? nil : [NSString stringWithFormat:@"%@ không cho trả lời từ thông báo này. Bấm “Mở app” để trả lời.", CHAppName(_current.app)];
+        _note.text = reply ? nil : [NSString stringWithFormat:@"%@ không cho trả lời từ thông báo này. Bấm nút mở app ở góc trên để trả lời.", CHAppName(_current.app)];
     }
     [self layoutOpen];
     [_table reloadData];
@@ -460,16 +527,25 @@
     _card.bounds = CGRectMake(0, 0, frame.size.width, frame.size.height);
     _card.center = CGPointMake(CGRectGetMidX(frame), CGRectGetMidY(frame));
 
-    CGFloat width = frame.size.width, end = frame.size.height;
-    _closeButton.frame = CGRectMake(width - 48, 4, 44, 44);
-    _openButton.frame = CGRectMake(width - 128, 4, 80, 44);
-    _title.frame = CGRectMake(16, 4, width - 150, 44);
-    CGFloat input = _field.hidden ? 0 : 54;
-    CGFloat note = _note.text.length ? 36 : 0;
-    _field.frame = CGRectMake(12, end - 48, width - 68, 38);
-    _send.frame = CGRectMake(width - 50, end - 51, 44, 44);
-    _note.frame = CGRectMake(12, end - input - note - (input == 0 ? 6 : 0), width - 24, note);
-    _table.frame = CGRectMake(0, 48, width, end - 48 - input - note - 6);
+    CGFloat width = frame.size.width, end = frame.size.height, head = 56, line = 1 / UIScreen.mainScreen.scale;
+    _header.frame = CGRectMake(0, 0, width, head);
+    _headerLine.frame = CGRectMake(0, head - line, width, line);
+    _minButton.frame = CGRectMake(4, 6, 44, 44);
+    _face.frame = CGRectMake(50, 9, 38, 38);
+    _closeButton.frame = CGRectMake(width - 48, 6, 44, 44);
+    _openButton.frame = CGRectMake(width - 92, 6, 44, 44);
+    _title.frame = CGRectMake(98, 9, width - 98 - 96, 21);
+    _appName.frame = CGRectMake(98, 30, width - 98 - 96, 16);
+
+    CGFloat input = _field.hidden ? 0 : 60;
+    CGFloat note = _note.text.length ? 38 : 0;
+    CGFloat low = input > 0 ? input : (note > 0 ? 10 : 0);
+    _inputLine.hidden = _field.hidden;
+    _inputLine.frame = CGRectMake(0, end - 60, width, line);
+    _field.frame = CGRectMake(10, end - 50, width - 68, 40);
+    _send.frame = CGRectMake(width - 50, end - 50, 40, 40);
+    _note.frame = CGRectMake(14, end - low - note, width - 28, note);
+    _table.frame = CGRectMake(0, head, width, end - head - low - note);
 }
 
 #pragma mark Nút bấm
@@ -517,7 +593,7 @@
             if (!accepted) {
                 // Trả chữ lại ô nhập để không mất tin
                 if (self->_field.text.length == 0) self->_field.text = text;
-                self->_note.text = @"Chưa chắc đã gửi được. Bấm “Mở app” để kiểm tra trước khi gửi lại.";
+                self->_note.text = @"Chưa chắc đã gửi được. Bấm nút mở app ở góc trên để kiểm tra trước khi gửi lại.";
                 [self layoutOpen];
             }
         }
@@ -550,7 +626,7 @@
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)path {
     CHMessageCell *cell = [tableView dequeueReusableCellWithIdentifier:@"message" forIndexPath:path];
-    if (path.row < (NSInteger)_current.messages.count) [cell showMessage:_current.messages[path.row]];
+    if (path.row < (NSInteger)_current.messages.count) [cell showMessage:_current.messages[path.row] after:path.row > 0 ? _current.messages[path.row - 1] : nil];
     return cell;
 }
 

@@ -136,6 +136,36 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>label</key>
+			<string>Giao diện khung chat</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.htpn.chathtpn/reload</string>
+			<key>cell</key>
+			<string>PSSegmentCell</string>
+			<key>default</key>
+			<integer>0</integer>
+			<key>defaults</key>
+			<string>com.htpn.chathtpn</string>
+			<key>key</key>
+			<string>theme</string>
+			<key>validTitles</key>
+			<array>
+				<string>Tối</string>
+				<string>Sáng xanh</string>
+				<string>Đen tím</string>
+			</array>
+			<key>validValues</key>
+			<array>
+				<integer>0</integer>
+				<integer>1</integer>
+				<integer>2</integer>
+			</array>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>label</key>
 			<string>Kích thước</string>
 		</dict>
 		<dict>

@@ -18,5 +18,6 @@ void CHOpenApp(NSString *bundleID);
 + (void)reload;
 @property (class, readonly) BOOL enabled;
 @property (class, readonly) CGFloat bubbleSize;
+@property (class, readonly) NSInteger theme;     // 0 tối, 1 sáng xanh, 2 đen tím
 + (BOOL)allowsApp:(NSString *)bundleID;
 @end
