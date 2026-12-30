@@ -15,7 +15,7 @@ UIImage *CHAppIcon(NSString *bundleID);
 void CHOpenApp(NSString *bundleID);
 void CHWakeApp(NSString *bundleID);         // đánh thức app ở nền, không chuyển màn hình
 // Ô nhập của hệ thống, luôn có bàn phím. text nil nếu bấm Huỷ.
-void CHAskText(NSString *title, NSString *text, void (^completion)(NSString *text));
+void CHAskText(NSString *title, NSString *message, NSString *text, void (^completion)(NSString *text));
 
 @interface CHPrefs : NSObject
 + (void)reload;

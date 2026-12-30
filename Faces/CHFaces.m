@@ -179,7 +179,7 @@ static void CHLook(void) {
             if (link) CHDownload(link, name);
             else if (image) CHSave(image, name);
             if (link || image || ![sLastName isEqualToString:name]) sTries = 0;
-            if (link || image || ++sTries > 5) [best addObject:name];
+            if (link || image || ++sTries > 12) [best addObject:name];
         }
         sLastName = name;
         UIViewController *controller = sZalo ? CHZaloController(scene) : CHMessController(scene);
@@ -188,6 +188,8 @@ static void CHLook(void) {
         CHReadHistory(sApp, name, sZalo ? @(group) : nil, controller, sZalo ? direct : nil);
         return;
     }
+    static int turn;
+    if (++turn % 3) return;         // danh sách chat không cần xem dày như trong chat
     NSMutableArray<UIView *> *lists = [NSMutableArray array];
     int budget = 1500;
     for (UIWindow *window in scene.windows) if (!window.hidden) CHFindLists(window, lists, &budget);
@@ -203,7 +205,7 @@ __attribute__((constructor)) static void CHFacesInit(void) {
         sDone = [NSMutableSet set];
         sLoading = [NSMutableSet set];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-            [NSTimer scheduledTimerWithTimeInterval:1.5 repeats:YES block:^(NSTimer *timer) {
+            [NSTimer scheduledTimerWithTimeInterval:0.6 repeats:YES block:^(NSTimer *timer) {
                 if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
                 @try { CHLook(); } @catch (NSException *exception) {
                     NSLog(@"[ChatHTPN] Dừng lấy ảnh: %@", exception);

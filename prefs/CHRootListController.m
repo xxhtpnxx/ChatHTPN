@@ -36,9 +36,14 @@
 
 - (void)shareLog {
     NSURL *url = [NSURL fileURLWithPath:@"/var/mobile/Library/Preferences/ChatHTPN.log"];
+    NSMutableArray *files = [NSMutableArray arrayWithObject:url];
+    for (NSString *app in @[@"vn.com.vng.zingalo", @"com.facebook.Messenger"]) {
+        NSURL *extra = [NSURL fileURLWithPath:[NSString stringWithFormat:@"/var/jb/var/mobile/Documents/HTPN-Chat/do-%@.txt", app]];
+        if ([extra checkResourceIsReachableAndReturnError:nil]) [files addObject:extra];
+    }
     UIViewController *sheet;
     if ([url checkResourceIsReachableAndReturnError:nil]) {
-        sheet = [[UIActivityViewController alloc] initWithActivityItems:@[url] applicationActivities:nil];
+        sheet = [[UIActivityViewController alloc] initWithActivityItems:files applicationActivities:nil];
     } else {
         UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Chưa có nhật ký"
             message:@"Tweak chưa chạy lần nào. Hãy respring rồi thử lại." preferredStyle:UIAlertControllerStyleAlert];

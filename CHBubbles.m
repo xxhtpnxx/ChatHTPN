@@ -490,6 +490,10 @@ static UIColor *CHColor(uint32_t rgb) {
 }
 
 - (void)refresh {
+    if (_prompting) {               // đang gõ trong hộp nhập hệ thống: khung chat phải ẩn hẳn, không thì che mất hộp
+        _window.hidden = YES;
+        return;
+    }
     CHStore *store = CHStore.shared;
     BOOL show = CHPrefs.enabled && store.chats.count > 0 && !CHDeviceLocked() && !_hidden;
     if (!show) {
@@ -827,12 +831,14 @@ static UIColor *CHColor(uint32_t rgb) {
     [_field resignFirstResponder];
     if (!chat || _prompting) return;
     _prompting = YES;
-    UIWindowLevel level = _window.windowLevel;
-    _window.windowLevel = UIWindowLevelNormal + 1;      // để hộp nhập nằm trên khung chat
-    CHAskText([@"Nhắn " stringByAppendingString:chat.title ?: @""], draft, ^(NSString *text) {
+    _window.hidden = YES;
+    NSString *last = nil;
+    for (CHMessage *message in chat.messages.reverseObjectEnumerator) if (!message.mine) { last = message.text; break; }
+    if (last.length > 160) last = [[last substringToIndex:160] stringByAppendingString:@"…"];
+    CHAskText([@"Nhắn " stringByAppendingString:chat.title ?: @""], last, draft, ^(NSString *text) {
         self->_prompting = NO;
-        self->_window.windowLevel = level;
         self->_field.text = nil;
+        [self refresh];
         text = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
         if (text.length && !self->_sending) [self send:text to:chat];
     });

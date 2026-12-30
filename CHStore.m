@@ -286,6 +286,14 @@ static NSString *CHNamePrefix(NSString *text) {
     NSString *group = hidden ? nil : CHString(CHGet(content, @"subtitle"));
     NSString *identifier = CHString(CHGet(request, @"notificationIdentifier"));
     NSString *name = CHCleanName(group ?: title);
+    // Zalo ghi nhóm là "Nhóm: tên nhóm", trong app chỉ có tên nhóm.
+    BOOL named = NO;
+    if (!hidden && !group) for (NSString *mark in @[@"Nhóm: ", @"Group: "]) {
+        if (![name hasPrefix:mark] || name.length <= mark.length) continue;
+        name = [name substringFromIndex:mark.length];
+        named = YES;
+        break;
+    }
     NSString *key = [NSString stringWithFormat:@"%@|%@", app, name];
 
     CHChat *chat = nil;
@@ -310,9 +318,9 @@ static NSString *CHNamePrefix(NSString *text) {
     message.date = date;
 
     NSString *prefix = hidden || group ? nil : CHNamePrefix(message.text);
-    if (!hidden) [CHPrefs rememberChat:key app:app name:name group:group ? @YES : nil prefix:prefix != nil];
+    if (!hidden) [CHPrefs rememberChat:key app:app name:name group:group || named ? @YES : nil prefix:prefix != nil];
     NSNumber *known = [CHPrefs groupOfChat:key];
-    chat.group = group || (known ? known.boolValue : [CHPrefs countNamePrefix:key] >= 2);
+    chat.group = group || named || (known ? known.boolValue : [CHPrefs countNamePrefix:key] >= 2);
     [self splitSender:message in:chat];
     if (!hidden) for (NSString *field in @[@"attachmentImage", @"thumbnail", @"thumbnailImage"]) {
         UIImage *image = message.image ? nil : CHGet(content, field);

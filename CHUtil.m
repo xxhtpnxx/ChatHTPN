@@ -123,7 +123,7 @@ void CHWakeApp(NSString *bundleID) {
 }
 
 // CFUserNotification có trên iOS nhưng không có trong SDK, nên tìm lúc chạy. Cách làm lấy từ CopyHTPN (MVTextPrompt).
-void CHAskText(NSString *title, NSString *text, void (^completion)(NSString *)) {
+void CHAskText(NSString *title, NSString *message, NSString *text, void (^completion)(NSString *)) {
     CFTypeRef (*create)(CFAllocatorRef, CFTimeInterval, CFOptionFlags, SInt32 *, CFDictionaryRef) = dlsym(RTLD_DEFAULT, "CFUserNotificationCreate");
     SInt32 (*receive)(CFTypeRef, CFTimeInterval, CFOptionFlags *) = dlsym(RTLD_DEFAULT, "CFUserNotificationReceiveResponse");
     CFStringRef (*value)(CFTypeRef, CFStringRef, CFIndex) = dlsym(RTLD_DEFAULT, "CFUserNotificationGetResponseValue");
@@ -132,7 +132,7 @@ void CHAskText(NSString *title, NSString *text, void (^completion)(NSString *)) 
         completion(nil);
         return;
     }
-    NSDictionary *info = @{@"AlertHeader": title ?: @"", @"DefaultButtonTitle": @"Gửi", @"AlternateButtonTitle": @"Huỷ",
+    NSDictionary *info = @{@"AlertHeader": title ?: @"", @"AlertMessage": message ?: @"", @"DefaultButtonTitle": @"Gửi", @"AlternateButtonTitle": @"Huỷ",
                            @"TextFieldTitles": @[@"Nhập tin nhắn"], @"TextFieldValues": @[text ?: @""]};
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         SInt32 error = 0;
@@ -194,6 +194,8 @@ static NSMutableDictionary<NSString *, NSDictionary *> *sChats;
         }
     }
 
+    [self fixOldGroupNames];
+
     NSMutableSet *apps = [NSMutableSet set];
     if ([self flag:@"zalo" fallback:YES]) [apps addObject:@"vn.com.vng.zingalo"];
     if ([self flag:@"messenger" fallback:YES]) [apps addObject:@"com.facebook.Messenger"];
@@ -219,6 +221,34 @@ static NSMutableDictionary<NSString *, NSDictionary *> *sChats;
     id rule = key ? sRules[key] : nil;
     if ([rule isKindOfClass:NSNumber.class]) return [rule boolValue];
     return !(group && sNewGroupsOff);
+}
+
+// Bản trước lưu nhóm Zalo là "Nhóm: tên". Đổi về đúng tên để khớp với trong app.
++ (void)fixOldGroupNames {
+    NSString *old = @"vn.com.vng.zingalo|Nhóm: ", *app = @"vn.com.vng.zingalo|";
+    BOOL chats = NO, rules = NO;
+    for (NSString *key in sChats.allKeys) {
+        if (![key hasPrefix:old]) continue;
+        NSString *name = [key substringFromIndex:old.length];
+        NSMutableDictionary *info = sChats[key].mutableCopy;
+        info[@"n"] = name;
+        info[@"g"] = @YES;
+        sChats[[app stringByAppendingString:name]] = info;
+        [sChats removeObjectForKey:key];
+        chats = YES;
+    }
+    NSMutableDictionary *fixed = sRules.mutableCopy;
+    for (NSString *key in sRules) {
+        if (![key isKindOfClass:NSString.class] || ![key hasPrefix:old]) continue;
+        fixed[[app stringByAppendingString:[key substringFromIndex:old.length]]] = sRules[key];
+        [fixed removeObjectForKey:key];
+        rules = YES;
+    }
+    if (chats) [self save:sChats.copy forKey:@"chats"];
+    if (rules) {
+        sRules = fixed.copy;
+        [self save:sRules forKey:@"rules"];
+    }
 }
 
 + (void)save:(id)value forKey:(NSString *)key {
