@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>entry</key>
+	<dict>
+		<key>cell</key>
+		<string>PSLinkCell</string>
+		<key>label</key>
+		<string>ChatHTPN Cửa sổ (thử)</string>
+	</dict>
+	<key>items</key>
+	<array>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Bật lên sẽ có bong bóng viền cam. Chạm để mở Zalo trong khung, nhấn giữ để chép nhật ký lỗi. Nếu máy respring lúc cửa sổ đang mở, mục này tự tắt.</string>
+			<key>label</key>
+			<string>Mở Zalo trong cửa sổ nổi</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.htpn.chathtpncuaso/reload</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.htpn.chathtpncuaso</string>
+			<key>key</key>
+			<string>enabled</string>
+			<key>label</key>
+			<string>Bật bản thử</string>
+		</dict>
+	</array>
+	<key>title</key>
+	<string>Cửa sổ (thử)</string>
+</dict>
+</plist>

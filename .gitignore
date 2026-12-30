@@ -1,4 +1,6 @@
 .theos/
 packages/
+cuaso/.theos/
+cuaso/packages/
 theos/
 .DS_Store

@@ -1,0 +1,9 @@
+Package: com.htpn.chathtpncuaso
+Name: ChatHTPN Cua so (thu)
+Version: 0.1.0
+Architecture: iphoneos-arm
+Description: Ban thu: mo Zalo that trong cua so noi. Tat san, bat trong Cai dat.
+Maintainer: HTPN
+Author: HTPN
+Section: Tweaks
+Depends: mobilesubstrate, preferenceloader, firmware (>= 16.0), firmware (<< 17.0)

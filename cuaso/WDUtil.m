@@ -1,0 +1,108 @@
+#import "WDUtil.h"
+#import <objc/message.h>
+#import <objc/runtime.h>
+#import <substrate.h>
+
+static NSString *const kLog = @"/var/mobile/Library/Preferences/ChatHTPNCuaSo.log";
+#define WD_DOMAIN CFSTR("com.htpn.chathtpncuaso")
+
+static NSMethodSignature *WDSignature(id object, SEL selector, NSUInteger arguments) {
+    if (!object || ![object respondsToSelector:selector]) return nil;
+    NSMethodSignature *signature = [object methodSignatureForSelector:selector];
+    return signature.numberOfArguments == arguments + 2 ? signature : nil;
+}
+
+id WDGet(id object, NSString *name) {
+    SEL selector = NSSelectorFromString(name);
+    NSMethodSignature *signature = WDSignature(object, selector, 0);
+    if (!signature || signature.methodReturnType[0] != '@') return nil;
+    return ((id (*)(id, SEL))objc_msgSend)(object, selector);
+}
+
+BOOL WDFlag(id object, NSString *name, BOOL fallback) {
+    SEL selector = NSSelectorFromString(name);
+    char type = WDSignature(object, selector, 0).methodReturnType[0];
+    if (type != 'B' && type != 'c') return fallback;
+    return ((BOOL (*)(id, SEL))objc_msgSend)(object, selector);
+}
+
+void WDSetFlag(id object, NSString *name, BOOL value) {
+    SEL selector = NSSelectorFromString(name);
+    NSMethodSignature *signature = WDSignature(object, selector, 1);
+    if (!signature) return;
+    char type = [signature getArgumentTypeAtIndex:2][0];
+    if (type == 'B' || type == 'c') ((void (*)(id, SEL, BOOL))objc_msgSend)(object, selector, value);
+}
+
+void WDCall(id object, NSString *name) {
+    SEL selector = NSSelectorFromString(name);
+    if (WDSignature(object, selector, 0)) ((void (*)(id, SEL))objc_msgSend)(object, selector);
+}
+
+BOOL WDHook(const char *className, NSString *name, unsigned int arguments, IMP hook, void *original) {
+    Class cls = objc_getClass(className);
+    SEL selector = NSSelectorFromString(name);
+    Method method = cls ? class_getInstanceMethod(cls, selector) : NULL;
+    if (!method || method_getNumberOfArguments(method) != arguments + 2) {
+        WDLog(@"THIẾU: -[%s %@]", className, name);
+        return NO;
+    }
+    MSHookMessageEx(cls, selector, hook, (IMP *)original);
+    return YES;
+}
+
+static dispatch_queue_t WDLogQueue(void) {
+    static dispatch_queue_t queue;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ queue = dispatch_queue_create("com.htpn.chathtpncuaso.log", DISPATCH_QUEUE_SERIAL); });
+    return queue;
+}
+
+// Ghi ngay ra đĩa để còn dòng cuối cùng nếu SpringBoard sập.
+void WDLog(NSString *format, ...) {
+    va_list args;
+    va_start(args, format);
+    NSString *text = [[NSString alloc] initWithFormat:format arguments:args];
+    va_end(args);
+    NSLog(@"[ChatHTPNCuaSo] %@", text);
+    dispatch_sync(WDLogQueue(), ^{
+        static NSDateFormatter *formatter;
+        if (!formatter) {
+            formatter = [NSDateFormatter new];
+            formatter.dateFormat = @"dd/MM HH:mm:ss.SSS";
+        }
+        NSFileManager *files = NSFileManager.defaultManager;
+        if ([files attributesOfItemAtPath:kLog error:nil].fileSize > 150 * 1024) [files removeItemAtPath:kLog error:nil];
+        if (![files fileExistsAtPath:kLog]) [files createFileAtPath:kLog contents:nil attributes:nil];
+        NSFileHandle *handle = [NSFileHandle fileHandleForWritingAtPath:kLog];
+        [handle seekToEndReturningOffset:nil error:nil];
+        NSString *line = [NSString stringWithFormat:@"%@  %@\n", [formatter stringFromDate:NSDate.date], text];
+        [handle writeData:[line dataUsingEncoding:NSUTF8StringEncoding] error:nil];
+        [handle closeAndReturnError:nil];
+    });
+}
+
+NSString *WDLogText(void) {
+    __block NSString *text = nil;
+    dispatch_sync(WDLogQueue(), ^{ text = [NSString stringWithContentsOfFile:kLog encoding:NSUTF8StringEncoding error:nil]; });
+    return text.length > 20000 ? [text substringFromIndex:text.length - 20000] : text;
+}
+
+NSString *WDFrontmostApp(void) {
+    id springboard = UIApplication.sharedApplication;
+    if (WDFlag(springboard, @"isShowingHomescreen", NO)) return nil;
+    id app = WDGet(springboard, @"_accessibilityFrontMostApplication");
+    id identifier = WDGet(app, @"bundleIdentifier");
+    return [identifier isKindOfClass:NSString.class] ? identifier : nil;
+}
+
+BOOL WDEnabled(void) {
+    CFPreferencesAppSynchronize(WD_DOMAIN);
+    id value = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("enabled"), WD_DOMAIN));
+    return [value isKindOfClass:NSNumber.class] && [value boolValue];
+}
+
+void WDSetEnabled(BOOL enabled) {
+    CFPreferencesSetAppValue(CFSTR("enabled"), enabled ? kCFBooleanTrue : kCFBooleanFalse, WD_DOMAIN);
+    CFPreferencesAppSynchronize(WD_DOMAIN);
+}
