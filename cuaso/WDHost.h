@@ -5,6 +5,7 @@
 @property (nonatomic, readonly) NSString *bundleID;
 @property (nonatomic, readonly) UIView *appView;            // nil khi chưa sẵn sàng
 @property (nonatomic, readonly) UIView *keyboardView;       // nil khi app không mở bàn phím
+@property (nonatomic) CGSize size;                          // cỡ màn hình mà app được cấp
 @property (nonatomic, copy) void (^onChange)(void);         // appView hoặc keyboardView đổi
 @property (nonatomic, copy) void (^onEnd)(NSString *reason);     // app thoát, hoặc không mở được
 - (instancetype)initWithBundleID:(NSString *)bundleID;

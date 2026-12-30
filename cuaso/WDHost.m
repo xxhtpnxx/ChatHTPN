@@ -96,18 +96,15 @@ static void WDLaunchInBackground(NSString *bundleID) {
 }
 
 // foreground NO: trả app về nền như bình thường.
-static BOOL WDUpdateScene(id scene, BOOL foreground) {
+static BOOL WDUpdateScene(id scene, BOOL foreground, CGSize size) {
     id settings = [WDGet(scene, @"mutableSettings") mutableCopy] ?: [WDGet(scene, @"settings") mutableCopy];
     if (!settings) {
         WDLog(@"Không đọc được cài đặt của scene");
         return NO;
     }
-    if (foreground) {
-        CGRect screen = UIScreen.mainScreen.bounds;
-        SEL frame = NSSelectorFromString(@"setFrame:");
-        if ([settings respondsToSelector:frame]) ((void (*)(id, SEL, CGRect))objc_msgSend)(settings, frame, CGRectMake(0, 0, screen.size.width, screen.size.height));
-        WDSetReasons(settings, 0);
-    }
+    SEL frame = NSSelectorFromString(@"setFrame:");
+    if ([settings respondsToSelector:frame]) ((void (*)(id, SEL, CGRect))objc_msgSend)(settings, frame, CGRectMake(0, 0, size.width, size.height));
+    if (foreground) WDSetReasons(settings, 0);
     WDSetFlag(settings, @"setForeground:", foreground);
     WDSetFlag(settings, @"setBackgrounded:", !foreground);
     SEL full = NSSelectorFromString(@"updateSettings:withTransitionContext:completion:"), brief = NSSelectorFromString(@"updateSettings:withTransitionContext:");
@@ -125,14 +122,26 @@ static BOOL WDUpdateScene(id scene, BOOL foreground) {
 @implementation WDHost {
     id _scene, _presenter, _layers;
     BOOL _running, _watching;
-    int _tries;
+    int _tries, _resizes;
     NSTimer *_timer;
     NSString *_keyboardMark;
 }
 
 - (instancetype)initWithBundleID:(NSString *)bundleID {
-    if ((self = [super init])) _bundleID = [bundleID copy];
+    if ((self = [super init])) {
+        _bundleID = [bundleID copy];
+        _size = UIScreen.mainScreen.bounds.size;
+    }
     return self;
+}
+
+- (void)setSize:(CGSize)size {
+    if (CGSizeEqualToSize(size, _size)) return;
+    _size = size;
+    _resizes = 0;
+    if (!_running || !_appView) return;
+    WDLog(@"Đổi cỡ app thành %@", NSStringFromCGSize(size));
+    @try { WDUpdateScene(_scene, YES, size); } @catch (NSException *exception) { WDLog(@"Đổi cỡ lỗi: %@", exception); }
 }
 
 - (void)start {
@@ -172,7 +181,7 @@ static BOOL WDUpdateScene(id scene, BOOL foreground) {
     }
     WDLog(@"Có scene %@ (%@), đang chạy=%d, hợp lệ=%d", WDGet(_scene, @"identifier"), [_scene class], WDFlag(WDGet(_scene, @"settings"), @"isForeground", NO), WDFlag(_scene, @"isValid", YES));
     WDKeep(_scene);
-    if (!WDUpdateScene(_scene, YES)) {
+    if (!WDUpdateScene(_scene, YES, _size)) {
         [self endWithReason:@"iOS này không cho đổi trạng thái app."];
         return;
     }
@@ -220,8 +229,18 @@ static BOOL WDUpdateScene(id scene, BOOL foreground) {
     if (!WDFlag(WDGet(_scene, @"settings"), @"isForeground", YES)) {
         static int count;
         if (++count < 30) WDLog(@"App bị đẩy về nền, kéo lại");
-        WDUpdateScene(_scene, YES);
+        WDUpdateScene(_scene, YES, _size);
+        return;
     }
+    // SpringBoard hay đặt app về lại cỡ toàn màn hình.
+    id settings = WDGet(_scene, @"settings");
+    SEL frame = NSSelectorFromString(@"frame");
+    if (![settings respondsToSelector:frame] || _resizes >= 10) return;
+    CGSize now = ((CGRect (*)(id, SEL))objc_msgSend)(settings, frame).size;
+    if (fabs(now.width - _size.width) < 1 && fabs(now.height - _size.height) < 1) return;
+    _resizes++;
+    WDLog(@"App đang ở cỡ %@, đặt lại %@", NSStringFromCGSize(now), NSStringFromCGSize(_size));
+    WDUpdateScene(_scene, YES, _size);
 }
 
 #pragma mark Bàn phím
@@ -319,7 +338,8 @@ static BOOL WDUpdateScene(id scene, BOOL foreground) {
         WDCall(_presenter, @"deactivate");
         WDCall(_presenter, @"invalidate");
         _presenter = nil;
-        if (!keep && _scene && WDFlag(_scene, @"isValid", YES)) WDUpdateScene(_scene, NO);
+        // Luôn trả app về cỡ toàn màn hình.
+        if (_scene && WDFlag(_scene, @"isValid", YES)) WDUpdateScene(_scene, keep, UIScreen.mainScreen.bounds.size);
     } @catch (NSException *exception) { WDLog(@"Đóng lỗi: %@", exception); }
     _scene = nil;
     _layers = nil;
