@@ -1,6 +1,6 @@
-// Chạy trong Zalo. Khi khung nổi nở ra lúc bàn phím đang lên, Zalo không tự tính lại chỗ của ô nhập
+// Chạy trong các app chat. Khi khung nổi nở ra lúc bàn phím đang lên, app (như Zalo) không tự tính lại chỗ của ô nhập
 // (nó đã tính theo màn hình nửa chiều cao), nên ô nhập bị bàn phím che. Ở đây báo lại cho nó.
-// Mở Zalo bình thường thì chiều cao không đổi, phần này không làm gì.
+// Mở app bình thường thì chiều cao không đổi, phần này không làm gì.
 #import <UIKit/UIKit.h>
 #import <notify.h>
 

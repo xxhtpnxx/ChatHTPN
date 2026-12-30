@@ -1,1 +1,1 @@
-{ Filter = { Bundles = ( "vn.com.vng.zingalo" ); }; }
+{ Filter = { Bundles = ( "vn.com.vng.zingalo", "com.facebook.Messenger", "com.facebook.Facebook", "com.burbn.instagram", "ph.telegra.Telegraph", "com.viber", "net.whatsapp.WhatsApp", "com.hammerandchisel.discord" ); }; }

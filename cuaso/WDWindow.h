@@ -1,7 +1,10 @@
 #import <UIKit/UIKit.h>
 
-// Bong bóng thử và cửa sổ chứa app thật.
+// Cửa sổ nổi chứa app thật.
 @interface WDWindow : NSObject
 + (instancetype)shared;
 - (void)refresh;        // bật/tắt theo Cài đặt và trạng thái khóa máy
+- (void)toggleHidden;   // cử chỉ trên thanh trạng thái
 @end
+
+void WDInstallStatusGesture(void);

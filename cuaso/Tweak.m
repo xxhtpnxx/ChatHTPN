@@ -11,7 +11,10 @@ __attribute__((constructor)) static void WDInit(void) {
             @try {
                 static dispatch_once_t once;
                 // Tắt trong Cài đặt thì không đụng gì tới SpringBoard.
-                if (WDEnabled()) dispatch_once(&once, ^{ WDInstallHooks(); });
+                if (WDEnabled()) dispatch_once(&once, ^{ 
+                    WDInstallHooks();
+                    WDInstallStatusGesture();
+                });
                 [WDWindow.shared refresh];
             } @catch (NSException *exception) { WDLog(@"Lỗi: %@", exception); }
         };

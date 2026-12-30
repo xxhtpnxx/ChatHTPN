@@ -15,9 +15,9 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>Bật lên sẽ có bong bóng viền cam. Chạm để mở Zalo trong khung, nhấn giữ để chép nhật ký lỗi. Nếu máy respring lúc cửa sổ đang mở, mục này tự tắt.</string>
+			<string>Bong bóng nép ở mép màn hình. Chạm để chọn app, kéo để đổi chỗ, nhấn giữ để chép nhật ký lỗi. Nếu máy respring lúc cửa sổ đang mở, mục này tự tắt.</string>
 			<key>label</key>
-			<string>Mở Zalo trong cửa sổ nổi</string>
+			<string>Mở app trong cửa sổ nổi</string>
 		</dict>
 		<dict>
 			<key>PostNotification</key>
@@ -31,10 +31,92 @@
 			<key>key</key>
 			<string>enabled</string>
 			<key>label</key>
-			<string>Bật bản thử</string>
+			<string>Bật</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.htpn.chathtpncuaso/reload</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.htpn.chathtpncuaso</string>
+			<key>key</key>
+			<string>hidden</string>
+			<key>label</key>
+			<string>Đang ẩn bong bóng</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>label</key>
+			<string>Cử chỉ trên thanh trạng thái để ẩn hoặc hiện</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.htpn.chathtpncuaso/reload</string>
+			<key>cell</key>
+			<string>PSSegmentCell</string>
+			<key>default</key>
+			<integer>1</integer>
+			<key>defaults</key>
+			<string>com.htpn.chathtpncuaso</string>
+			<key>key</key>
+			<string>gesture</string>
+			<key>label</key>
+			<string>Cử chỉ</string>
+			<key>validTitles</key>
+			<array>
+				<string>Tắt</string>
+				<string>Chạm 2 lần</string>
+				<string>Nhấn giữ</string>
+				<string>Vuốt ngang</string>
+			</array>
+			<key>validValues</key>
+			<array>
+				<integer>0</integer>
+				<integer>1</integer>
+				<integer>2</integer>
+				<integer>3</integer>
+			</array>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Nếu trùng với cử chỉ của tweak khác thì đổi sang cử chỉ khác hoặc bên còn lại.</string>
+			<key>label</key>
+			<string>Bên nào của thanh trạng thái</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.htpn.chathtpncuaso/reload</string>
+			<key>cell</key>
+			<string>PSSegmentCell</string>
+			<key>default</key>
+			<integer>0</integer>
+			<key>defaults</key>
+			<string>com.htpn.chathtpncuaso</string>
+			<key>key</key>
+			<string>side</string>
+			<key>label</key>
+			<string>Bên</string>
+			<key>validTitles</key>
+			<array>
+				<string>Trái</string>
+				<string>Phải</string>
+				<string>Cả hai</string>
+			</array>
+			<key>validValues</key>
+			<array>
+				<integer>0</integer>
+				<integer>1</integer>
+				<integer>2</integer>
+			</array>
 		</dict>
 	</array>
 	<key>title</key>
-	<string>Cửa sổ (thử)</string>
+	<string>Cửa sổ 0.4.0</string>
 </dict>
 </plist>

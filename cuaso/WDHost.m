@@ -173,7 +173,7 @@ static BOOL WDUpdateScene(id scene, BOOL foreground, CGSize size) {
     if (!_scene) _scene = WDFindScene(_bundleID);
     if (!_scene) {
         if (++_tries > 30) {
-            [self endWithReason:@"Zalo chưa sẵn sàng. Bạn mở Zalo bình thường một lần, về màn hình chính rồi thử lại."];
+            [self endWithReason:[NSString stringWithFormat:@"%1$@ chưa sẵn sàng. Bạn mở %1$@ bình thường một lần, về màn hình chính rồi thử lại.", WDAppName(_bundleID)]];
             return;
         }
         [self after:0.2 run:^{ [self lookForScene]; }];
@@ -223,7 +223,7 @@ static BOOL WDUpdateScene(id scene, BOOL foreground, CGSize size) {
 - (void)check {
     if (!_running) return;
     if (!WDFlag(_scene, @"isValid", YES)) {
-        [self endWithReason:@"Zalo đã bị tắt."];
+        [self endWithReason:[NSString stringWithFormat:@"%@ đã bị tắt.", WDAppName(_bundleID)]];
         return;
     }
     if (!WDFlag(WDGet(_scene, @"settings"), @"isForeground", YES)) {

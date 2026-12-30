@@ -118,3 +118,67 @@ void WDSetNumber(NSString *key, double value) {
     CFPreferencesSetAppValue((__bridge CFStringRef)key, (__bridge CFNumberRef)@(value), WD_DOMAIN);
     CFPreferencesAppSynchronize(WD_DOMAIN);
 }
+
+BOOL WDEnabledCached(void) {
+    return WDNumber(@"enabled", 0) != 0;
+}
+
+NSArray<NSString *> *WDStrings(NSString *key) {
+    id value = CFBridgingRelease(CFPreferencesCopyAppValue((__bridge CFStringRef)key, WD_DOMAIN));
+    if (![value isKindOfClass:NSArray.class]) return nil;
+    for (id item in value) if (![item isKindOfClass:NSString.class]) return nil;
+    return value;
+}
+
+void WDSetStrings(NSString *key, NSArray<NSString *> *values) {
+    CFPreferencesSetAppValue((__bridge CFStringRef)key, (__bridge CFArrayRef)[values copy], WD_DOMAIN);
+    CFPreferencesAppSynchronize(WD_DOMAIN);
+}
+
+static id WDApplication(NSString *bundleID) {
+    id controller = WDGet((id)NSClassFromString(@"SBApplicationController"), @"sharedInstance");
+    SEL find = NSSelectorFromString(@"applicationWithBundleIdentifier:");
+    return [controller respondsToSelector:find] ? ((id (*)(id, SEL, id))objc_msgSend)(controller, find, bundleID) : nil;
+}
+
+NSString *WDAppName(NSString *bundleID) {
+    id name = WDGet(WDApplication(bundleID), @"displayName");
+    return [name isKindOfClass:NSString.class] && [name length] ? name : nil;
+}
+
+UIImage *WDAppIcon(NSString *bundleID) {
+    static NSCache *cache;
+    if (!cache) cache = [NSCache new];
+    UIImage *image = [cache objectForKey:bundleID];
+    SEL icon = NSSelectorFromString(@"_applicationIconImageForBundleIdentifier:format:scale:");
+    if (!image && [UIImage respondsToSelector:icon]) {
+        image = ((UIImage *(*)(id, SEL, id, int, CGFloat))objc_msgSend)(UIImage.class, icon, bundleID, 2, UIScreen.mainScreen.scale);
+        if (image) [cache setObject:image forKey:bundleID];
+    }
+    return image;
+}
+
+NSInteger WDAppBadge(NSString *bundleID) {
+    id value = WDGet(WDApplication(bundleID), @"badgeValue");
+    if ([value isKindOfClass:NSNumber.class] || [value isKindOfClass:NSString.class]) return MAX(0, [value integerValue]);
+    return 0;
+}
+
+NSArray<NSDictionary *> *WDInstalledApps(void) {
+    NSMutableArray *result = [NSMutableArray array];
+    id workspace = WDGet((id)NSClassFromString(@"LSApplicationWorkspace"), @"defaultWorkspace");
+    id proxies = WDGet(workspace, @"allInstalledApplications") ?: WDGet(workspace, @"allApplications");
+    if (![proxies isKindOfClass:NSArray.class]) return result;
+    for (id proxy in proxies) {
+        NSString *identifier = WDGet(proxy, @"applicationIdentifier"), *type = WDGet(proxy, @"applicationType");
+        if (![identifier isKindOfClass:NSString.class]) continue;
+        if (![type isEqual:@"User"] && ![type isEqual:@"System"]) continue;
+        NSArray *tags = WDGet(proxy, @"appTags");
+        if ([tags isKindOfClass:NSArray.class] && ([tags containsObject:@"hidden"] || [tags containsObject:@"SBAppTagHidden"])) continue;
+        id app = WDApplication(identifier);
+        NSString *name = WDAppName(identifier);
+        if (!app || !name || WDFlag(WDGet(app, @"info"), @"isLaunchProhibited", NO)) continue;
+        [result addObject:@{@"id": identifier, @"name": name}];
+    }
+    return result;
+}

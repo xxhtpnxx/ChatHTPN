@@ -1,28 +1,22 @@
 #import "WDWindow.h"
+#import "WDDock.h"
 #import "WDHost.h"
 #import "WDUtil.h"
 #import <notify.h>
-#import <objc/message.h>
 
-static NSString *const kZalo = @"vn.com.vng.zingalo";
 // Còn file này lúc SpringBoard khởi động nghĩa là lần trước sập khi cửa sổ đang mở.
 static NSString *const kMarker = @"/var/mobile/Library/Preferences/ChatHTPNCuaSo.dang-mo";
 static const CGFloat kBar = 42;
 
-@interface WDRoot : UIViewController
-@end
-@implementation WDRoot
-- (UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskPortrait; }
-@end
-
 @implementation WDWindow {
-    UIWindow *_bubbleWindow, *_window;
+    WDDock *_dock;
+    NSString *_app;
+    UIWindow *_window;
     __weak UIWindow *_previousKey;
     UIView *_card, *_clip, *_canvas;
-    UILabel *_message;
+    UILabel *_message, *_title;
     UIActivityIndicatorView *_spinner;
     WDHost *_host;
-    CGPoint _bubbleGrab;
     CGFloat _top, _dragFrom, _dragTop;      // _top: mép trên của khung nửa màn, tính theo phần màn hình
     BOOL _minimized, _typing, _big;
     NSTimer *_frontTimer;
@@ -52,20 +46,6 @@ static const CGFloat kBar = 42;
     return self;
 }
 
-- (UIWindow *)makeWindow:(UIWindowLevel)level {
-    UIWindowScene *scene = nil;
-    for (UIScene *item in UIApplication.sharedApplication.connectedScenes) {
-        if (![item isKindOfClass:UIWindowScene.class] || ((UIWindowScene *)item).screen != UIScreen.mainScreen) continue;
-        if (!scene || item.activationState == UISceneActivationStateForegroundActive) scene = (UIWindowScene *)item;
-    }
-    if (!scene) return nil;
-    UIWindow *window = [[UIWindow alloc] initWithWindowScene:scene];
-    window.windowLevel = level;
-    window.backgroundColor = UIColor.clearColor;
-    window.rootViewController = [WDRoot new];
-    return window;
-}
-
 static BOOL WDLocked(void) {
     static int token = NOTIFY_TOKEN_INVALID;
     static dispatch_once_t once;
@@ -76,66 +56,37 @@ static BOOL WDLocked(void) {
 }
 
 - (void)refresh {
-    BOOL on = WDEnabled(), locked = WDLocked();
-    if (!on || locked) [self close:NO];
-    if (on && !_bubbleWindow) [self buildBubble];
-    _bubbleWindow.hidden = !on || locked || (_host && !_minimized);
-}
-
-#pragma mark Bong bóng
-
-- (void)buildBubble {
-    _bubbleWindow = [self makeWindow:UIWindowLevelStatusBar + 58];
-    if (!_bubbleWindow) return;
-    _bubbleWindow.frame = CGRectMake(6, UIScreen.mainScreen.bounds.size.height * 0.42, 56, 56);
-    UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
-    button.frame = CGRectMake(0, 0, 56, 56);
-    button.backgroundColor = UIColor.whiteColor;
-    button.layer.cornerRadius = 28;
-    button.layer.borderWidth = 2.5;
-    button.layer.borderColor = UIColor.systemOrangeColor.CGColor;       // khác màu với bong bóng của ChatHTPN
-    button.clipsToBounds = YES;
-    SEL icon = NSSelectorFromString(@"_applicationIconImageForBundleIdentifier:format:scale:");
-    UIImage *image = [UIImage respondsToSelector:icon] ? ((UIImage *(*)(id, SEL, id, int, CGFloat))objc_msgSend)(UIImage.class, icon, kZalo, 2, UIScreen.mainScreen.scale) : nil;
-    UIImageView *picture = [[UIImageView alloc] initWithFrame:CGRectMake(11, 11, 34, 34)];
-    picture.image = image ?: [UIImage systemImageNamed:@"macwindow"];
-    picture.contentMode = UIViewContentModeScaleAspectFit;
-    [button addSubview:picture];
-    button.accessibilityLabel = @"Mở Zalo trong cửa sổ nổi";
-    [button addTarget:self action:@selector(bubbleTapped) forControlEvents:UIControlEventTouchUpInside];
-    [button addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(bubbleDragged:)]];
-    [button addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(bubbleHeld:)]];
-    [_bubbleWindow.rootViewController.view addSubview:button];
-}
-
-- (void)bubbleDragged:(UIPanGestureRecognizer *)pan {
-    CGPoint touch = [pan locationInView:_bubbleWindow];
-    CGRect frame = _bubbleWindow.frame, screen = UIScreen.mainScreen.bounds;
-    if (pan.state == UIGestureRecognizerStateBegan) _bubbleGrab = touch;
-    frame.origin.x += touch.x - _bubbleGrab.x;
-    frame.origin.y += touch.y - _bubbleGrab.y;
-    if (pan.state >= UIGestureRecognizerStateEnded) {
-        frame.origin.x = CGRectGetMidX(frame) < screen.size.width / 2 ? 6 : screen.size.width - 62;
-        frame.origin.y = MIN(MAX(frame.origin.y, 60), screen.size.height - 110);
-        [UIView animateWithDuration:0.25 animations:^{ self->_bubbleWindow.frame = frame; }];
-    } else {
-        _bubbleWindow.frame = frame;
+    BOOL hidden = WDNumber(@"hidden", 0) != 0;
+    BOOL on = WDEnabled() && !WDLocked() && !hidden;
+    if (!on) [self close:NO];
+    if (on && !_dock) {
+        _dock = [WDDock new];
+        __weak WDWindow *weakSelf = self;
+        _dock.onPick = ^(NSString *app) { [weakSelf pick:app]; };
     }
+    [_dock setVisible:on && (!_host || _minimized) animated:YES];
 }
 
-- (void)bubbleHeld:(UILongPressGestureRecognizer *)press {
-    if (press.state != UIGestureRecognizerStateBegan) return;
-    UIPasteboard.generalPasteboard.string = WDLogText() ?: @"Chưa có nhật ký";
-    [[UINotificationFeedbackGenerator new] notificationOccurred:UINotificationFeedbackTypeSuccess];
+- (void)toggleHidden {
+    if (WDLocked()) return;
+    WDSetNumber(@"hidden", WDNumber(@"hidden", 0) == 0);
+    [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium] impactOccurred];
+    [self refresh];
 }
 
-- (void)bubbleTapped {
+- (void)pick:(NSString *)app {
     @try {
-        if (_minimized && _host) [self restore];
-        else [self open];
+        if (_host && [app isEqualToString:_app]) {
+            [self restore];
+            return;
+        }
+        [self close:NO];
+        _app = [app copy];
+        [self open];
     } @catch (NSException *exception) {
         WDLog(@"Mở lỗi: %@", exception);
         [self close:NO];
+        [self refresh];
     }
 }
 
@@ -153,7 +104,8 @@ static BOOL WDLocked(void) {
 }
 
 - (void)buildWindow {
-    _window = [self makeWindow:UIWindowLevelStatusBar + 60];
+    _window = WDMakeWindow(UIWindowLevelStatusBar + 60);
+    if (!_window) return;
     UIView *root = _window.rootViewController.view;
     _card = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 300, 400)];
     _card.backgroundColor = [UIColor colorWithWhite:0.09 alpha:1];
@@ -165,8 +117,8 @@ static BOOL WDLocked(void) {
     UIView *bar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 300, kBar)];
     bar.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     [bar addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(windowDragged:)]];
-    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(16, 0, 70, kBar)];
-    title.text = @"Zalo";
+    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(16, 0, 170, kBar)];
+    _title = title;
     title.textColor = UIColor.whiteColor;
     title.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
     [bar addSubview:title];
@@ -201,7 +153,7 @@ static BOOL WDLocked(void) {
 // Phần trống dành cho tai thỏ/Dynamic Island, trong khung thì không cần.
 - (CGFloat)crop {
     CGFloat top = 0;
-    for (UIWindow *window in _window.windowScene.windows) if (window != _window && window != _bubbleWindow) top = MAX(top, window.safeAreaInsets.top);
+    for (UIWindow *window in _window.windowScene.windows) if (window != _window) top = MAX(top, window.safeAreaInsets.top);
     return MAX(0, MIN(top, 62) - 10);
 }
 
@@ -257,19 +209,21 @@ static BOOL WDLocked(void) {
         WDLog(@"Chưa có scene để tạo cửa sổ");
         return;
     }
+    NSString *name = WDAppName(_app) ?: _app;
+    _title.text = name;
     _message.text = nil;
     [self layout];
-    if ([front isEqualToString:kZalo]) {
+    if ([front isEqualToString:_app]) {
         // App đang toàn màn hình thì không thể cùng lúc nằm trong khung.
-        [self showMessage:@"Zalo đang mở toàn màn hình.\n\nBạn sang app khác hoặc về màn hình chính rồi mở lại cửa sổ này."];
+        [self showMessage:[NSString stringWithFormat:@"%@ đang mở toàn màn hình.\n\nBạn sang app khác hoặc về màn hình chính rồi mở lại cửa sổ này.", name]];
         return;
     }
-    WDLog(@"Mở cửa sổ, app phía sau: %@", front ?: @"màn hình chính");
+    WDLog(@"Mở %@, app phía sau: %@", _app, front ?: @"màn hình chính");
     [NSData.data writeToFile:kMarker atomically:YES];
     [_spinner startAnimating];
     [self showWindow];
 
-    WDHost *host = [[WDHost alloc] initWithBundleID:kZalo];
+    WDHost *host = [[WDHost alloc] initWithBundleID:_app];
     _host = host;
     [self layout];      // báo cỡ khung cho app
     _minimized = NO;
@@ -336,10 +290,10 @@ static BOOL WDLocked(void) {
     [self refresh];
 }
 
-// Người dùng mở Zalo toàn màn hình trong lúc cửa sổ đang mở: nhường lại ngay.
+// Người dùng mở chính app đó toàn màn hình trong lúc cửa sổ đang mở: nhường lại ngay.
 - (void)watchFront {
-    if (!_host || ![WDFrontmostApp() isEqualToString:kZalo]) return;
-    WDLog(@"Zalo được mở toàn màn hình, đóng cửa sổ");
+    if (!_host || ![WDFrontmostApp() isEqualToString:_app]) return;
+    WDLog(@"App được mở toàn màn hình, đóng cửa sổ");
     [self close:YES];
     [self refresh];
 }
