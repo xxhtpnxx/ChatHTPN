@@ -97,9 +97,10 @@ static BOOL WDLocked(void) {
     button.clipsToBounds = YES;
     SEL icon = NSSelectorFromString(@"_applicationIconImageForBundleIdentifier:format:scale:");
     UIImage *image = [UIImage respondsToSelector:icon] ? ((UIImage *(*)(id, SEL, id, int, CGFloat))objc_msgSend)(UIImage.class, icon, kZalo, 2, UIScreen.mainScreen.scale) : nil;
-    [button setImage:image ?: [UIImage systemImageNamed:@"macwindow"] forState:UIControlStateNormal];
-    button.imageView.contentMode = UIViewContentModeScaleAspectFit;
-    button.imageEdgeInsets = UIEdgeInsetsMake(11, 11, 11, 11);
+    UIImageView *picture = [[UIImageView alloc] initWithFrame:CGRectMake(11, 11, 34, 34)];
+    picture.image = image ?: [UIImage systemImageNamed:@"macwindow"];
+    picture.contentMode = UIViewContentModeScaleAspectFit;
+    [button addSubview:picture];
     button.accessibilityLabel = @"Mở Zalo trong cửa sổ nổi";
     [button addTarget:self action:@selector(bubbleTapped) forControlEvents:UIControlEventTouchUpInside];
     [button addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(bubbleDragged:)]];
