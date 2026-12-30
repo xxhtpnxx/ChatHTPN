@@ -215,8 +215,9 @@ static NSMutableDictionary<NSString *, NSDictionary *> *sChats;
     NSMutableDictionary *info = [NSMutableDictionary dictionaryWithDictionary:@{@"a": app, @"n": name}];
     NSNumber *known = group ?: [self groupOfChat:key];
     if (known) info[@"g"] = known;
-    // Gặp vài lần là đủ để đoán là nhóm. Một tin thường không có "Tên:" thì tính lại từ đầu.
-    info[@"p"] = @(prefix ? MIN([self countNamePrefix:key] + 1, 3) : group ? [self countNamePrefix:key] : 0);
+    // Hai tin liền có dạng "Tên: nội dung" là đủ để đoán là nhóm, và giữ luôn kết luận đó.
+    NSInteger count = [self countNamePrefix:key];
+    info[@"p"] = @(prefix ? MIN(count + 1, 2) : group || count >= 2 ? count : 0);
     info[@"d"] = @((NSInteger)(NSDate.date.timeIntervalSince1970 / 86400));
     if ([sChats[key] isEqual:info]) return;
     sChats[key] = info;

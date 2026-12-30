@@ -119,6 +119,14 @@ __attribute__((constructor)) static void CHInit(void) {
                 CHPrepareFolder();
             });
         });
+        notify_register_dispatch(CH_INPUT_HEIGHT, &token, main, ^(int t) {
+            uint64_t height = 0;
+            notify_get_state(t, &height);
+            CHSafely(^{ [CHBubbles.shared inputHeightChanged:height]; });
+        });
+        notify_register_dispatch(CH_INPUT_SEND, &token, main, ^(int t) {
+            CHSafely(^{ [CHBubbles.shared inputSent]; });
+        });
         notify_register_dispatch(CH_META_NOTE, &token, main, ^(int t) {
             CHSafely(^{ [CHStore.shared readMeta]; });
         });

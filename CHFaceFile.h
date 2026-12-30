@@ -10,6 +10,11 @@
 static NSString *const kCHFolder = @"/var/jb/var/mobile/Documents/HTPN-Chat";
 #define CH_FACE_NOTE "com.htpn.chathtpn/face"
 #define CH_META_NOTE "com.htpn.chathtpn/meta"
+// Thanh nhập trong app: bong bóng ghi nhap.json rồi gọi OPEN, app ghi gui.json rồi gọi SEND.
+#define CH_INPUT_OPEN "com.htpn.chathtpn/input-open"
+#define CH_INPUT_CLOSE "com.htpn.chathtpn/input-close"
+#define CH_INPUT_SEND "com.htpn.chathtpn/input-send"
+#define CH_INPUT_HEIGHT "com.htpn.chathtpn/input-height"
 #define CH_MAX_SAVED 200
 #define CH_MAX_AGE (30 * 86400.0)
 

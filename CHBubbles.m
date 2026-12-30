@@ -1,7 +1,9 @@
 #import "CHBubbles.h"
 #import "CHStore.h"
 #import "CHUtil.h"
+#import "CHFaceFile.h"
 #import <notify.h>
+#import <objc/message.h>
 
 #pragma mark - Màu
 
@@ -245,6 +247,10 @@ static UIColor *CHColor(uint32_t rgb) {
     UITextField *_field;
     CHChat *_current;
     CGFloat _keyboard;
+
+    BOOL _remote, _localTyping;     // đang gõ bằng thanh nhập trong app / cho phép gõ tại chỗ
+    NSString *_requestID;
+    CHChat *_requestChat;           // chat sẽ nhận chữ gõ từ thanh nhập
 }
 
 + (instancetype)shared {
@@ -540,7 +546,7 @@ static UIColor *CHColor(uint32_t rgb) {
     _head.hidden = YES;
     _dim.hidden = _tray.hidden = _card.hidden = NO;
     _window.frame = self.screen;
-    [_window makeKeyWindow];
+    if (!CHFrontmostApp()) [_window makeKeyWindow];      // có app phía trước thì để app giữ bàn phím
     [self reloadCard];
     _card.alpha = _dim.alpha = _tray.alpha = 0;
     _card.transform = CGAffineTransformMakeScale(0.92, 0.92);
@@ -553,6 +559,8 @@ static UIColor *CHColor(uint32_t rgb) {
 - (void)collapse {
     if (!_open) return;
     _open = NO;
+    [self closeRemote];
+    _localTyping = NO;
     [_field resignFirstResponder];
     [_window resignKeyWindow];
     _dim.hidden = _tray.hidden = _card.hidden = YES;
@@ -594,7 +602,11 @@ static UIColor *CHColor(uint32_t rgb) {
     [CHStore.shared prepareOlder:_current];
     _face.image = _current.avatar;
     BOOL reply = _current.canReply;
-    _field.hidden = _send.hidden = !reply;
+    _field.hidden = _send.hidden = !reply || _remote;
+    if (_requestID && _requestChat != _current) {      // đổi chat thì thanh nhập phải đổi người nhận theo
+        if (reply) [self askRemoteWithText:nil];
+        else [self closeRemote];
+    }
     if (!_sending) {
         _note.text = !allowed ? @"Đã tắt bong bóng cho chat này. Bấm chuông để bật lại." : reply ? nil : [NSString stringWithFormat:@"%@ không cho trả lời từ thông báo này. Bấm nút mở app ở góc trên để trả lời.", CHAppName(_current.app)];
     }
@@ -642,7 +654,10 @@ static UIColor *CHColor(uint32_t rgb) {
     if (!_open) return;
     CGRect screen = self.screen;
     CGFloat top = 60, wide = screen.size.width - 16;
-    _dim.frame = screen;
+    // Phần dưới là thanh nhập và bàn phím của app, cửa sổ này phải chừa ra để bấm được.
+    CGRect area = CGRectMake(0, 0, screen.size.width, screen.size.height - (_remote ? _keyboard : 0));
+    if (!CGRectEqualToRect(_window.frame, area)) _window.frame = area;
+    _dim.frame = area;
     _tray.frame = CGRectMake(8, top, wide, 140);
     CGFloat widths[] = {74, 82, 72}, left = 10;
     for (NSUInteger i = 0; i < _chips.count; i++) {
@@ -654,7 +669,7 @@ static UIColor *CHColor(uint32_t rgb) {
     _row.frame = CGRectMake(0, 52, wide, 84);
     _empty.frame = _row.frame;
     CGFloat y = top + 140 + 8;
-    CGFloat bottom = _keyboard > 0 ? _keyboard + 8 : 40;
+    CGFloat bottom = _keyboard > 0 ? _keyboard + (_remote ? 4 : 8) : 40;
     CGFloat height = MIN(screen.size.height - y - bottom, 520);
     CGRect frame = CGRectMake(8, y, wide, MAX(height, 180));
     _card.bounds = CGRectMake(0, 0, frame.size.width, frame.size.height);
@@ -730,6 +745,99 @@ static UIColor *CHColor(uint32_t rgb) {
     if (chat) [CHStore.shared removeChat:chat];
 }
 
+#pragma mark Thanh nhập trong app
+
+- (BOOL)textFieldShouldBeginEditing:(UITextField *)field {
+    if (_localTyping || !CHFrontmostApp()) {
+        [_window makeKeyWindow];
+        return YES;
+    }
+    [self askRemoteWithText:field.text];
+    return NO;
+}
+
+- (void)askRemoteWithText:(NSString *)text {
+    NSString *app = CHFrontmostApp();
+    if (!app || !_current) return;
+    CHTheme theme = CHCurrentTheme();
+    NSString *identifier = NSUUID.UUID.UUIDString;
+    _requestID = identifier;
+    _requestChat = _current;
+    NSDictionary *request = @{@"id": identifier, @"app": app, @"title": _current.title ?: @"", @"draft": text ?: @"", @"text": @(theme.text), @"t": @(NSDate.date.timeIntervalSince1970),
+                              @"card": @(theme.card), @"field": @(theme.field), @"sub": @(theme.sub), @"accent": @(theme.accent), @"dark": @(theme.dark)};
+    NSString *path = [kCHFolder stringByAppendingPathComponent:@"nhap.json"];
+    CHWriteJSON(request, path);
+    notify_post(CH_INPUT_OPEN);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (![self->_requestID isEqualToString:identifier]) return;
+        [NSFileManager.defaultManager removeItemAtPath:path error:nil];
+        if (self->_remote || !self->_open) return;
+        // App không trả lời (chưa nạp tweak, hoặc bị chặn): thử gọi bàn phím ngay tại đây.
+        CHLog(@"%@ không mở thanh nhập, thử gõ tại chỗ", app);
+        [self closeRemote];
+        self->_localTyping = YES;
+        [self->_window makeKeyWindow];
+        id coordinator = CHGet(UIApplication.sharedApplication, @"keyboardFocusCoordinator") ?: CHGet((id)NSClassFromString(@"SBKeyboardFocusCoordinator"), @"sharedInstance");
+        SEL arbitrate = NSSelectorFromString(@"requestArbitrationForSBWindowScene:forReason:");
+        if ([coordinator respondsToSelector:arbitrate]) ((void (*)(id, SEL, id, id))objc_msgSend)(coordinator, arbitrate, self->_window.windowScene, @"ChatHTPN");
+        [self->_field becomeFirstResponder];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+            if (!self->_open || self->_keyboard > 0 || !self->_localTyping) return;
+            CHLog(@"Gõ tại chỗ cũng không có bàn phím");
+            self->_localTyping = NO;
+            [self->_field resignFirstResponder];
+            self->_note.text = @"Không mở được bàn phím ở app này. Hãy tắt hẳn app rồi mở lại, hoặc về màn hình chính để gõ.";
+            [self layoutOpen];
+        });
+    });
+}
+
+- (void)closeRemote {
+    if (!_requestID && !_remote) return;
+    _requestID = nil;
+    _requestChat = nil;
+    if (_remote) _keyboard = 0;
+    _remote = NO;
+    [NSFileManager.defaultManager removeItemAtPath:[kCHFolder stringByAppendingPathComponent:@"nhap.json"] error:nil];
+    notify_post(CH_INPUT_CLOSE);
+}
+
+- (void)inputHeightChanged:(CGFloat)height {
+    if (height <= 0 || height > self.screen.size.height * 0.75) {
+        if (!_remote) return;
+        _requestID = nil;
+        _requestChat = nil;
+        _remote = NO;
+        _keyboard = 0;
+    } else {
+        if (!_open || !_requestID) {
+            notify_post(CH_INPUT_CLOSE);
+            return;
+        }
+        _remote = YES;
+        _keyboard = height;
+    }
+    if (!_open || !_current) return;
+    _field.text = nil;
+    _field.hidden = _send.hidden = _remote || !_current.canReply;
+    [UIView animateWithDuration:0.2 animations:^{ [self layoutOpen]; }];
+    [self scrollToEnd];
+}
+
+- (void)inputSent {
+    NSString *path = [kCHFolder stringByAppendingPathComponent:@"gui.json"];
+    NSDictionary *sent = CHReadJSON(path);
+    [NSFileManager.defaultManager removeItemAtPath:path error:nil];
+    NSString *text = CHString(sent[@"text"]);
+    // Mã phải đúng lần mở thanh nhập hiện tại, để không bao giờ gửi nhầm người.
+    if (!text || !_requestChat || ![sent[@"id"] isEqual:_requestID]) return;
+    if (_sending) {
+        [self askRemoteWithText:text];
+        return;
+    }
+    [self send:text to:_requestChat];
+}
+
 - (BOOL)textFieldShouldReturn:(UITextField *)field {
     [self sendReply];
     return NO;
@@ -739,9 +847,13 @@ static UIColor *CHColor(uint32_t rgb) {
     NSString *text = [_field.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     CHChat *chat = _current;
     if (text.length == 0 || !chat || _sending) return;
+    _field.text = nil;
+    [self send:text to:chat];
+}
+
+- (void)send:(NSString *)text to:(CHChat *)chat {
     _sending = YES;
     _send.enabled = NO;
-    _field.text = nil;
     _note.text = @"Đang gửi…";
     [self layoutOpen];
     [CHStore.shared reply:text to:chat completion:^(BOOL accepted) {
@@ -751,7 +863,8 @@ static UIColor *CHColor(uint32_t rgb) {
             [self reloadCard];
             if (!accepted) {
                 // Trả chữ lại ô nhập để không mất tin
-                if (self->_field.text.length == 0) self->_field.text = text;
+                if (self->_remote) [self askRemoteWithText:text];
+                else if (self->_field.text.length == 0) self->_field.text = text;
                 self->_note.text = @"Chưa chắc đã gửi được. Bấm nút mở app ở góc trên để kiểm tra trước khi gửi lại.";
                 [self layoutOpen];
             }

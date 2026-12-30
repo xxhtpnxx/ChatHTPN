@@ -446,7 +446,7 @@ static BOOL CHContains(NSArray<CHMessage *> *list, CHMessage *message) {
             for (NSDictionary *root in found) {
                 NSNumber *group = [root[@"group"] isKindOfClass:NSNumber.class] ? root[@"group"] : nil;
                 NSString *key = [NSString stringWithFormat:@"%@|%@", root[@"app"], root[@"name"]];
-                if (!group && [CHPrefs groupOfChat:key]) continue;
+                if (!group && ([CHPrefs groupOfChat:key] || [CHPrefs countNamePrefix:key] > 0)) continue;
                 [CHPrefs rememberChat:key app:root[@"app"] name:root[@"name"] group:group prefix:NO];
                 for (CHChat *chat in self->_chats) if (group && [chat.key isEqualToString:key]) chat.group = group.boolValue;
             }
