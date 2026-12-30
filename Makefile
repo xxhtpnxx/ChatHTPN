@@ -7,7 +7,8 @@ include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = ChatHTPN ChatHTPNFaces ChatHTPNInput
 ChatHTPN_FILES = Tweak.m CHUtil.m CHStore.m CHBubbles.m
-ChatHTPN_CFLAGS = -fobjc-arc
+CH_VERSION := $(shell sed -n 's/^Version: //p' control)
+ChatHTPN_CFLAGS = -fobjc-arc -DCH_VERSION='@"$(CH_VERSION)"'
 ChatHTPN_FRAMEWORKS = UserNotifications UIKit Foundation CoreGraphics QuartzCore
 
 # Chạy trong app đang mở để dùng được bàn phím

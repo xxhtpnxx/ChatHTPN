@@ -6,8 +6,30 @@
 
 #pragma mark - Gộp tin
 
+// Mã dạng "h" + 16 số hex + chiều cao là dấu vân tay của ảnh. Ảnh nét dần lên thì lệch vài bit.
+static BOOL CHSamePicture(NSString *a, NSString *b) {
+    if ([a isEqualToString:b]) return YES;
+    if (![a hasPrefix:@"h"] || ![b hasPrefix:@"h"] || a.length < 18 || b.length < 18) return NO;
+    if (labs([a substringFromIndex:17].integerValue - [b substringFromIndex:17].integerValue) > 2) return NO;
+    uint64_t x = strtoull([a substringWithRange:NSMakeRange(1, 16)].UTF8String, NULL, 16), y = strtoull([b substringWithRange:NSMakeRange(1, 16)].UTF8String, NULL, 16);
+    return __builtin_popcountll(x ^ y) <= 6;
+}
+
+// Bổ sung cho tin đã lưu những gì lần này mới biết: ảnh, và lúc thấy trong app. nil nếu không có gì thêm.
+static NSDictionary *CHJoin(NSDictionary *old, NSDictionary *row) {
+    BOOL picture = row[@"p"] && !old[@"p"], seen = row[@"c"] && !old[@"c"];
+    if (!picture && !seen) return nil;
+    NSMutableDictionary *both = old.mutableCopy;
+    if (picture) {
+        both[@"p"] = row[@"p"];
+        both[@"x"] = row[@"x"];
+    }
+    if (seen) both[@"c"] = row[@"c"];
+    return both;
+}
+
 static BOOL CHSame(NSDictionary *a, NSDictionary *b) {
-    if (a[@"i"] && b[@"i"]) return [a[@"i"] isEqual:b[@"i"]];
+    if (a[@"i"] && b[@"i"]) return [a[@"m"] isEqual:b[@"m"]] && CHSamePicture(a[@"i"], b[@"i"]);
     if (![a[@"x"] isEqual:b[@"x"]] || ![a[@"m"] isEqual:b[@"m"]]) return NO;
     return !a[@"t"] || !b[@"t"] || fabs([a[@"t"] doubleValue] - [b[@"t"] doubleValue]) < 3;
 }
@@ -26,7 +48,8 @@ static NSArray *CHMerge(NSArray<NSDictionary *> *saved, NSArray<NSDictionary *> 
             BOOL known = NO;
             for (NSUInteger i = 0; i < out.count; i++) if (CHSame(out[i], row)) {
                 known = YES;
-                if (row[@"p"] && !out[i][@"p"]) { out[i] = row; changed = YES; }
+                NSDictionary *both = CHJoin(out[i], row);
+                if (both) { out[i] = both; changed = YES; }
                 break;
             }
             if (known) continue;
@@ -53,7 +76,8 @@ static NSArray *CHMerge(NSArray<NSDictionary *> *saved, NSArray<NSDictionary *> 
                     [before removeAllObjects];
                     changed = YES;
                 }
-                if (row[@"p"] && !out[found][@"p"]) { out[found] = row; changed = YES; }
+                NSDictionary *both = CHJoin(out[found], row);
+                if (both) { out[found] = both; changed = YES; }
                 position = found;
             } else if (position < 0) {
                 [before addObject:row];
@@ -364,7 +388,7 @@ void CHReadHistory(NSString *app, NSString *name, NSNumber *group, UIViewControl
         NSDictionary *row = direct ? direct(view) : CHGuessRow(view, list);
         int budget = 300;
         BOOL media = [row[@"x"] hasPrefix:CH_MEDIA_TEXT] || [row[@"x"] hasPrefix:CH_FILE_MARK] || CHHasBigImage(view, 0, &budget);
-        if (media && repeats > 0) {
+        if (media && (repeats > 0 || row[@"i"])) {
             CGRect frame = [view convertRect:view.bounds toView:list], seen = CGRectIntersection(frame, list.bounds);
             BOOL enough = seen.size.height >= frame.size.height * 0.9 || frame.size.height > list.bounds.size.height * 0.7;
             NSMutableDictionary *picture = enough ? [CHMediaRow(view, list, direct ? row : nil) mutableCopy] : nil;

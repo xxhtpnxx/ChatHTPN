@@ -12,6 +12,11 @@
     return _specifiers;
 }
 
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    self.navigationItem.title = [@"ChatHTPN " stringByAppendingString:CH_VERSION];
+}
+
 - (void)test {
     notify_post("com.htpn.chathtpn/test");
 }

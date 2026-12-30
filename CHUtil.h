@@ -15,8 +15,12 @@ NSString *CHAppName(NSString *bundleID);
 UIImage *CHAppIcon(NSString *bundleID);
 void CHOpenApp(NSString *bundleID);
 void CHWakeApp(NSString *bundleID);         // đánh thức app ở nền, không chuyển màn hình
-// Ô nhập của hệ thống, luôn có bàn phím. text nil nếu bấm Huỷ.
-void CHAskText(NSString *title, NSString *message, NSString *text, void (^completion)(NSString *text));
+// Ô nhập của hệ thống, luôn có bàn phím. completion nhận nil nếu bị huỷ.
+@interface CHPrompt : NSObject
++ (instancetype)askTitle:(NSString *)title message:(NSString *)message text:(NSString *)text completion:(void (^)(NSString *text))completion;
+- (void)cancel;
+@end
+extern NSString *const CHPromptPlaceholder;      // để tìm ra ô nhập đó trong SpringBoard
 
 @interface CHPrefs : NSObject
 + (void)reload;

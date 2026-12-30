@@ -148,31 +148,57 @@ void CHWakeApp(NSString *bundleID) {
 }
 
 // CFUserNotification có trên iOS nhưng không có trong SDK, nên tìm lúc chạy. Cách làm lấy từ CopyHTPN (MVTextPrompt).
-void CHAskText(NSString *title, NSString *message, NSString *text, void (^completion)(NSString *)) {
+NSString *const CHPromptPlaceholder = @"Nhập tin nhắn\u200B";
+
+@implementation CHPrompt {
+    CFTypeRef _note;
+    BOOL _cancelled;
+}
+
++ (instancetype)askTitle:(NSString *)title message:(NSString *)message text:(NSString *)text completion:(void (^)(NSString *))completion {
+    CHPrompt *prompt = [CHPrompt new];
     CFTypeRef (*create)(CFAllocatorRef, CFTimeInterval, CFOptionFlags, SInt32 *, CFDictionaryRef) = dlsym(RTLD_DEFAULT, "CFUserNotificationCreate");
     SInt32 (*receive)(CFTypeRef, CFTimeInterval, CFOptionFlags *) = dlsym(RTLD_DEFAULT, "CFUserNotificationReceiveResponse");
     CFStringRef (*value)(CFTypeRef, CFStringRef, CFIndex) = dlsym(RTLD_DEFAULT, "CFUserNotificationGetResponseValue");
     if (!create || !receive || !value) {
         CHLog(@"THIẾU: không có ô nhập hệ thống");
-        completion(nil);
-        return;
+        dispatch_async(dispatch_get_main_queue(), ^{ completion(nil); });
+        return prompt;
     }
     NSDictionary *info = @{@"AlertHeader": title ?: @"", @"AlertMessage": message ?: @"", @"DefaultButtonTitle": @"Gửi", @"AlternateButtonTitle": @"Huỷ",
-                           @"TextFieldTitles": @[@"Nhập tin nhắn"], @"TextFieldValues": @[text ?: @""]};
+                           @"TextFieldTitles": @[CHPromptPlaceholder], @"TextFieldValues": @[text ?: @""]};
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         SInt32 error = 0;
         CFTypeRef note = create(kCFAllocatorDefault, 0, 0, &error, (__bridge CFDictionaryRef)info);
         NSString *typed = nil;
         if (note && error == 0) {
+            BOOL stop;
+            @synchronized (prompt) {
+                prompt->_note = note;
+                stop = prompt->_cancelled;
+            }
+            if (stop) [prompt cancel];
             CFOptionFlags flags = 3;
-            receive(note, 0, &flags);       // đợi tới khi bấm nút
+            receive(note, 0, &flags);       // đợi tới khi bấm nút hoặc bị huỷ
             CFStringRef found = (flags & 3) == 0 ? value(note, CFSTR("TextFieldValues"), 0) : NULL;
             typed = found ? [(__bridge NSString *)found copy] : nil;
+            @synchronized (prompt) { prompt->_note = NULL; }
         }
         if (note) CFRelease(note);
         dispatch_async(dispatch_get_main_queue(), ^{ completion(typed); });
     });
+    return prompt;
 }
+
+- (void)cancel {
+    SInt32 (*stop)(CFTypeRef) = dlsym(RTLD_DEFAULT, "CFUserNotificationCancel");
+    @synchronized (self) {
+        _cancelled = YES;
+        if (_note && stop) stop(_note);
+    }
+}
+
+@end
 
 #pragma mark - Cài đặt
 

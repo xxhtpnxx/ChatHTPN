@@ -6,7 +6,8 @@ include $(THEOS)/makefiles/common.mk
 
 BUNDLE_NAME = ChatHTPNPrefs
 ChatHTPNPrefs_FILES = CHRootListController.m CHChatListController.m
-ChatHTPNPrefs_CFLAGS = -fobjc-arc
+CH_VERSION := $(shell sed -n 's/^Version: //p' ../control)
+ChatHTPNPrefs_CFLAGS = -fobjc-arc -DCH_VERSION='@"$(CH_VERSION)"'
 ChatHTPNPrefs_FRAMEWORKS = UIKit Foundation
 ChatHTPNPrefs_LDFLAGS = -F$(CURDIR)/Frameworks -framework Preferences
 ChatHTPNPrefs_INSTALL_PATH = /Library/PreferenceBundles

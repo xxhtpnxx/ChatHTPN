@@ -274,7 +274,7 @@ static UIColor *CHColor(uint32_t rgb) {
     UIView *_trash;
     CHHead *_head;
     CGPoint _center, _grab;
-    BOOL _placed, _open, _overTrash, _sending, _hidden, _prompting;
+    BOOL _placed, _open, _overTrash, _sending, _hidden;
 
     UIButton *_hideAll, *_closeAll;
     UIView *_tray;
@@ -293,7 +293,17 @@ static UIColor *CHColor(uint32_t rgb) {
     CHChat *_current;
     CGFloat _keyboard;
 
-    BOOL _remote, _localTyping;     // đang gõ bằng thanh nhập trong app / cho phép gõ tại chỗ
+    BOOL _remote;                   // đang gõ bằng thanh nhập trong app
+
+    // Gõ bằng ô nhập của hệ thống: ô đó giấu đi, chữ gõ được chép sang ô của khung chat.
+    CHPrompt *_prompt;
+    CHChat *_promptChat;
+    UITextField *_promptField;
+    UIView *_promptCover;           // phần giao diện của hệ thống đang bị giấu
+    CGFloat _promptAlpha;
+    NSTimer *_promptTimer;
+    CFTimeInterval _promptStart;
+    BOOL _promptShown;              // không giấu được nên phải để hộp của hệ thống hiện ra
     NSString *_requestID;
     CHChat *_requestChat;           // chat sẽ nhận chữ gõ từ thanh nhập
 }
@@ -490,7 +500,7 @@ static UIColor *CHColor(uint32_t rgb) {
 }
 
 - (void)refresh {
-    if (_prompting) {               // đang gõ trong hộp nhập hệ thống: khung chat phải ẩn hẳn, không thì che mất hộp
+    if (_promptShown) {             // hộp nhập của hệ thống đang hiện: khung chat phải ẩn hẳn, không thì che mất hộp
         _window.hidden = YES;
         return;
     }
@@ -589,7 +599,6 @@ static UIColor *CHColor(uint32_t rgb) {
     _head.hidden = YES;
     _dim.hidden = _tray.hidden = _card.hidden = NO;
     _window.frame = self.screen;
-    if (!CHFrontmostApp()) [_window makeKeyWindow];      // có app phía trước thì để app giữ bàn phím
     [self reloadCard];
     _card.alpha = _dim.alpha = _tray.alpha = 0;
     _card.transform = CGAffineTransformMakeScale(0.92, 0.92);
@@ -603,9 +612,9 @@ static UIColor *CHColor(uint32_t rgb) {
     if (!_open) return;
     _open = NO;
     [self closeRemote];
-    _localTyping = NO;
+    [self stopPrompt];
+    _keyboard = 0;
     [_field resignFirstResponder];
-    [_window resignKeyWindow];
     _dim.hidden = _tray.hidden = _card.hidden = YES;
     _head.hidden = NO;
     _current = nil;
@@ -654,6 +663,14 @@ static UIColor *CHColor(uint32_t rgb) {
         if (reply) [self askRemoteWithText:nil];
         else [self closeRemote];
     }
+    if (_prompt && _promptChat != _current) {
+        if (reply) {
+            _promptChat = _current;
+            [self setPromptText:nil];
+        } else {
+            [self stopPrompt];
+        }
+    }
     if (!_sending) {
         _note.text = !allowed ? @"Đã tắt bong bóng cho chat này. Bấm chuông để bật lại." : reply ? nil : [NSString stringWithFormat:@"%@ không cho trả lời từ thông báo này. Bấm nút mở app ở góc trên để trả lời.", CHAppName(_current.app)];
     }
@@ -678,7 +695,7 @@ static UIColor *CHColor(uint32_t rgb) {
     CGRect screen = self.screen;
     CGFloat top = 60, wide = screen.size.width - 16;
     // Phần dưới là thanh nhập và bàn phím của app, cửa sổ này phải chừa ra để bấm được.
-    CGRect area = CGRectMake(0, 0, screen.size.width, screen.size.height - (_remote ? _keyboard : 0));
+    CGRect area = CGRectMake(0, 0, screen.size.width, screen.size.height - (_remote || _prompt ? _keyboard : 0));
     if (!CGRectEqualToRect(_window.frame, area)) _window.frame = area;
     _dim.frame = area;
     _tray.frame = CGRectMake(8, top, wide, 140);
@@ -771,13 +788,11 @@ static UIColor *CHColor(uint32_t rgb) {
 #pragma mark Thanh nhập trong app
 
 - (BOOL)textFieldShouldBeginEditing:(UITextField *)field {
-    if (_localTyping) return YES;
+    // Ô này chỉ để hiển thị. SpringBoard không giao bàn phím cho cửa sổ nổi một cách ổn định.
+    if (_prompt || _remote) return NO;
     if (!CHFrontmostApp()) {
-        // Ở màn hình chính: để ô nhập nhận bàn phím theo cách bình thường.
-        _localTyping = YES;
-        if (!_window.isKeyWindow) [_window makeKeyWindow];
-        [self checkKeyboard:0];
-        return YES;
+        [self typeInPrompt];
+        return NO;
     }
     [self askRemoteWithText:field.text];
     return NO;
@@ -799,84 +814,129 @@ static UIColor *CHColor(uint32_t rgb) {
         if (![self->_requestID isEqualToString:identifier]) return;
         [NSFileManager.defaultManager removeItemAtPath:path error:nil];
         if (self->_remote || !self->_open) return;
-        // App không trả lời (chưa nạp tweak, hoặc bị chặn): thử gọi bàn phím ngay tại đây.
-        CHLog(@"%@ không mở thanh nhập, thử gõ tại chỗ", app);
+        // App không trả lời (chưa nạp tweak, hoặc bị chặn).
+        CHLog(@"%@ không mở thanh nhập, dùng ô nhập hệ thống", app);
         [self closeRemote];
-        [self typeHere];
+        [self typeInPrompt];
     });
 }
 
-- (id)focusCoordinator {
-    return CHGet(UIApplication.sharedApplication, @"keyboardFocusCoordinator") ?: CHGet((id)NSClassFromString(@"SBKeyboardFocusCoordinator"), @"sharedInstance");
+#pragma mark Ô nhập của hệ thống
+
+static UITextField *CHFindPromptField(UIView *view, int depth) {
+    if (depth > 30) return nil;
+    if ([view isKindOfClass:UITextField.class] && [((UITextField *)view).placeholder isEqualToString:CHPromptPlaceholder]) return (UITextField *)view;
+    for (UIView *sub in view.subviews) {
+        UITextField *found = CHFindPromptField(sub, depth + 1);
+        if (found) return found;
+    }
+    return nil;
 }
 
-- (void)typeHere {
-    _localTyping = YES;
-    [_window makeKeyWindow];
-    [_field becomeFirstResponder];
-    [self checkKeyboard:0];
-}
-
-- (BOOL)keyboardShown {
-    if (_keyboard > 0) return YES;
-    Class keyboard = NSClassFromString(@"UIKeyboard");
-    SEL shown = NSSelectorFromString(@"isOnScreen");
-    if (![keyboard respondsToSelector:shown] || !((BOOL (*)(id, SEL))objc_msgSend)(keyboard, shown)) return NO;
-    // Có bàn phím mà không nhận được khung của nó: ước lượng để khung chat không bị che.
-    _keyboard = round(self.screen.size.height * 0.39);
-    [UIView animateWithDuration:0.2 animations:^{ [self layoutOpen]; }];
-    [self scrollToEnd];
-    return YES;
-}
-
-// Bàn phím chưa lên thì thử lần lượt vài cách. Hết cách mới dùng hộp nhập của hệ thống.
-- (void)checkKeyboard:(int)step {
-    double waits[] = {0.7, 0.7, 0.9};
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(waits[step] * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        if (!self->_open || !self->_localTyping || self->_prompting) return;
-        if ([self keyboardShown]) {
-            if (step > 0) CHLog(@"Bàn phím lên ở cách %d", step + 1);
-            return;
-        }
-        CHLog(@"Bàn phím chưa lên, cách %d: cửa sổ chính=%d, ô nhập=%d, scene=%@ (%ld), cửa sổ chính của scene=%@", step + 1, self->_window.isKeyWindow, self->_field.isFirstResponder,
-              [self->_window.windowScene class], (long)self->_window.windowScene.activationState, [self->_window.windowScene.keyWindow class]);
-        if (step == 2) {
-            CHLogMethods([self focusCoordinator], @"focus|arbitrat|lock|scene");
-            [self typeInPrompt];
-            return;
-        }
-        [self->_field resignFirstResponder];
-        if (step == 0) {
-            [self->_window resignKeyWindow];
-            [self->_window makeKeyAndVisible];
-        } else {
-            id coordinator = [self focusCoordinator];
-            SEL arbitrate = NSSelectorFromString(@"requestArbitrationForSBWindowScene:forReason:");
-            if ([coordinator respondsToSelector:arbitrate]) ((void (*)(id, SEL, id, id))objc_msgSend)(coordinator, arbitrate, self->_window.windowScene, @"ChatHTPN");
-        }
-        self->_localTyping = YES;
-        [self->_field becomeFirstResponder];
-        [self checkKeyboard:step + 1];
-    });
+- (NSArray<UIWindow *> *)allWindows {
+    SEL all = NSSelectorFromString(@"allWindowsIncludingInternalWindows:onlyVisibleWindows:");
+    if ([UIWindow respondsToSelector:all]) return ((NSArray *(*)(id, SEL, BOOL, BOOL))objc_msgSend)(UIWindow.class, all, YES, NO);
+    NSMutableArray *windows = [NSMutableArray array];
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) if ([scene isKindOfClass:UIWindowScene.class]) [windows addObjectsFromArray:((UIWindowScene *)scene).windows];
+    return windows;
 }
 
 - (void)typeInPrompt {
-    CHChat *chat = _current;
-    NSString *draft = _field.text;
-    _localTyping = NO;
-    [_field resignFirstResponder];
-    if (!chat || _prompting) return;
-    _prompting = YES;
-    _window.hidden = YES;
+    if (!_current || _prompt) return;
+    _promptChat = _current;
+    _promptField = nil;
+    _promptShown = NO;
+    _promptStart = CACurrentMediaTime();
     NSString *last = nil;
-    for (CHMessage *message in chat.messages.reverseObjectEnumerator) if (!message.mine) { last = message.text; break; }
+    for (CHMessage *message in _current.messages.reverseObjectEnumerator) if (!message.mine) { last = message.text; break; }
     if (last.length > 160) last = [[last substringToIndex:160] stringByAppendingString:@"…"];
-    CHAskText([@"Nhắn " stringByAppendingString:chat.title ?: @""], last, draft, ^(NSString *text) {
-        self->_prompting = NO;
-        self->_field.text = nil;
+    __block CHPrompt *mine = nil;
+    mine = [CHPrompt askTitle:[@"Nhắn " stringByAppendingString:_current.title ?: @""] message:last text:_field.text completion:^(NSString *text) {
+        if (self->_prompt != mine) return;          // đã đóng từ trước
+        CHChat *chat = self->_promptChat;
+        [self endPrompt];
         [self refresh];
         text = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-        if (text.length && !self->_sending) [self send:text to:chat];
+        if (text.length && chat && !self->_sending) [self send:text to:chat];
+        else if (text.length) self->_field.text = text;
+    }];
+    _prompt = mine;
+    _promptTimer = [NSTimer timerWithTimeInterval:0.03 target:self selector:@selector(followPrompt) userInfo:nil repeats:YES];
+    [NSRunLoop.mainRunLoop addTimer:_promptTimer forMode:NSRunLoopCommonModes];
+}
+
+// Tìm ô nhập của hệ thống, giấu hộp chứa nó, rồi chép chữ đang gõ sang khung chat.
+- (void)followPrompt {
+    CFTimeInterval age = CACurrentMediaTime() - _promptStart;
+    if (!_promptField && !_promptShown) {
+        for (UIWindow *window in [self allWindows]) {
+            if (window == _window || window == _trashWindow) continue;
+            UITextField *field = CHFindPromptField(window, 0);
+            if (!field) continue;
+            _promptField = field;
+            // Cửa sổ riêng của hộp thoại thì giấu cả cửa sổ. Không chắc thì chỉ giấu nhánh chứa hộp.
+            UIView *cover = window;
+            if ([NSStringFromClass(window.class) rangeOfString:@"alert|modal|transient|dialog" options:NSRegularExpressionSearch | NSCaseInsensitiveSearch].location == NSNotFound && window.windowLevel <= 0) {
+                cover = field;
+                while (cover.superview && cover.superview != window) cover = cover.superview;
+            }
+            _promptCover = cover;
+            _promptAlpha = cover.alpha;
+            CHLog(@"Ô nhập hệ thống nằm trong %@ (mức %.0f), giấu %@", window.class, window.windowLevel, cover.class);
+            break;
+        }
+        if (!_promptField && age > 1.2) {
+            CHLog(@"Không tìm thấy ô nhập hệ thống, để hộp hiện ra");
+            _promptShown = YES;
+            [self refresh];
+        }
+        if (!_promptField) return;
+    }
+    if (_promptShown) return;
+    _promptCover.alpha = 0.011;         // về 0 thì có thể mất bàn phím
+    NSString *text = _promptField.text ?: @"";
+    if (text.length > 34) text = [@"…" stringByAppendingString:[text substringFromIndex:[text rangeOfComposedCharacterSequenceAtIndex:text.length - 33].location]];
+    BOOL blink = fmod(age, 1.0) < 0.6;
+    text = [text stringByAppendingString:blink ? @"▏" : @"\u2009"];
+    if (![_field.text isEqualToString:text]) _field.text = text;
+    if (_keyboard == 0 && age > 0.6) {
+        // Không nhận được khung bàn phím thì ước lượng, để khung chat không bị che.
+        _keyboard = round(self.screen.size.height * 0.39);
+        [UIView animateWithDuration:0.2 animations:^{ [self layoutOpen]; }];
+        [self scrollToEnd];
+    }
+}
+
+- (void)setPromptText:(NSString *)text {
+    _promptField.text = text ?: @"";
+    [_promptField sendActionsForControlEvents:UIControlEventEditingChanged];
+}
+
+- (void)endPrompt {
+    [_promptTimer invalidate];
+    _promptTimer = nil;
+    _promptCover.alpha = _promptAlpha > 0.02 ? _promptAlpha : 1;      // cửa sổ này còn dùng cho hộp thoại khác của iOS
+    _promptCover = nil;
+    _promptField = nil;
+    _promptChat = nil;
+    _promptShown = NO;
+    _prompt = nil;
+    _keyboard = 0;
+    _field.text = nil;
+    if (_open) [UIView animateWithDuration:0.2 animations:^{ [self layoutOpen]; }];
+}
+
+- (void)stopPrompt {
+    if (!_prompt) return;
+    CHPrompt *prompt = _prompt;
+    UIView *cover = _promptCover;
+    [self endPrompt];
+    [prompt cancel];
+    // Giấu tiếp trong lúc hộp đang đóng để không thấy nó nháy lên.
+    if (!cover) return;
+    cover.alpha = 0.011;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (self->_promptCover != cover) cover.alpha = 1;
     });
 }
 
@@ -926,16 +986,19 @@ static UIColor *CHColor(uint32_t rgb) {
     [self send:text to:_requestChat];
 }
 
-- (void)textFieldDidEndEditing:(UITextField *)field {
-    _localTyping = NO;
-}
-
 - (BOOL)textFieldShouldReturn:(UITextField *)field {
     [self sendReply];
     return NO;
 }
 
 - (void)sendReply {
+    if (_prompt) {
+        NSString *typed = [_promptField.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if (typed.length == 0 || !_promptChat || _sending) return;
+        [self setPromptText:nil];           // giữ bàn phím mở để nhắn tiếp
+        [self send:typed to:_promptChat];
+        return;
+    }
     NSString *text = [_field.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     CHChat *chat = _current;
     if (text.length == 0 || !chat || _sending) return;
@@ -956,6 +1019,7 @@ static UIColor *CHColor(uint32_t rgb) {
             if (!accepted) {
                 // Trả chữ lại ô nhập để không mất tin
                 if (self->_remote) [self askRemoteWithText:text];
+                else if (self->_prompt) [self setPromptText:text];
                 else if (self->_field.text.length == 0) self->_field.text = text;
                 self->_note.text = @"Chưa chắc đã gửi được. Bấm nút mở app ở góc trên để kiểm tra trước khi gửi lại.";
                 [self layoutOpen];
@@ -967,14 +1031,16 @@ static UIColor *CHColor(uint32_t rgb) {
 #pragma mark Bàn phím và bảng
 
 - (void)keyboardMoved:(NSNotification *)note {
-    if (!_open || _remote || !(_field.isFirstResponder || _localTyping)) return;
+    if (!_open || _remote || !_prompt || _promptShown) return;
     CGRect frame = [note.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
-    _keyboard = MAX(0, self.screen.size.height - frame.origin.y);
+    CGFloat height = self.screen.size.height - frame.origin.y;
+    if (height < 80) return;            // đang hạ xuống, endPrompt sẽ dọn
+    _keyboard = height;
     [self moveForKeyboard:note];
 }
 
 - (void)keyboardHidden:(NSNotification *)note {
-    if (!_open || _remote || _keyboard == 0) return;
+    if (!_open || _remote || _prompt || _keyboard == 0) return;
     _keyboard = 0;
     [self moveForKeyboard:note];
 }

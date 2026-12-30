@@ -108,7 +108,7 @@ __attribute__((constructor)) static void CHInit(void) {
     @autoreleasepool {
         [CHPrefs reload];
         CHPrepareFolder();
-        CHLog(@"Khởi động trên iOS %@", NSProcessInfo.processInfo.operatingSystemVersionString);
+        CHLog(@"ChatHTPN %@ khởi động trên iOS %@", CH_VERSION, NSProcessInfo.processInfo.operatingSystemVersionString);
         const char *dispatcher = "NCNotificationDispatcher";
         CHHook(dispatcher, @"postNotificationWithRequest:", 1, (IMP)hook_post, &orig_post);
         CHHook(dispatcher, @"modifyNotificationWithRequest:", 1, (IMP)hook_modify, &orig_modify);
