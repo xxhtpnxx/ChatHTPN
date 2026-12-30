@@ -24,6 +24,7 @@ jobs:
       - name: Build
         run: |
           VERSION="$(sed -n 's/^Version: //p' control)-$GITHUB_RUN_NUMBER"
+          gmake -k all FINALPACKAGE=1
           gmake package FINALPACKAGE=1 PACKAGE_VERSION="$VERSION"
       - name: Kiểm tra gói
         run: |

@@ -382,7 +382,8 @@ static UIColor *CHColor(uint32_t rgb) {
     _chips = @[[self chipWithTitle:@"Tất cả" index:0], [self chipWithTitle:@"Cá nhân" index:1], [self chipWithTitle:@"Nhóm" index:2]];
     _hideAll = [self buttonWithSymbol:@"eye.slash" label:@"Ẩn tất cả" action:@selector(hideEverything)];
     _closeAll = [self buttonWithSymbol:@"xmark" label:@"Đóng tất cả" action:@selector(closeEverything)];
-    for (UIView *item in [_chips arrayByAddingObjectsFromArray:@[_hideAll, _closeAll, _row, _empty]]) [_tray addSubview:item];
+    for (UIView *item in _chips) [_tray addSubview:item];
+    for (UIView *item in @[_hideAll, _closeAll, _row, _empty]) [_tray addSubview:item];
 
     _card = [UIView new];
     _card.layer.cornerRadius = 24;
@@ -882,7 +883,7 @@ static UIColor *CHColor(uint32_t rgb) {
 }
 
 - (void)keyboardHidden:(NSNotification *)note {
-    if (!_open || _keyboard == 0) return;
+    if (!_open || _remote || _keyboard == 0) return;
     _keyboard = 0;
     [self moveForKeyboard:note];
 }
