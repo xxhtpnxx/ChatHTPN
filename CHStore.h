@@ -35,6 +35,7 @@
 - (void)removeAll;
 - (void)dropDisallowed;
 - (void)addTestChat;
+- (void)reloadFaces;        // có ảnh mới từ Zalo/Messenger
 
 - (void)reply:(NSString *)text to:(CHChat *)chat completion:(void (^)(BOOL accepted))completion;
 - (void)open:(CHChat *)chat;
