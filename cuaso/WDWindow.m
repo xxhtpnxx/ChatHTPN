@@ -43,6 +43,11 @@ static const CGFloat kBar = 42;
             [NSFileManager.defaultManager removeItemAtPath:kMarker error:nil];
             WDSetEnabled(NO);
         }
+        for (NSString *name in @[UIKeyboardDidShowNotification, UIKeyboardDidHideNotification]) {
+            [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+                if (self->_host) WDLog(@"Bàn phím của SpringBoard: %@ %@", name, note.userInfo[UIKeyboardFrameEndUserInfoKey]);
+            }];
+        }
     }
     return self;
 }
@@ -318,6 +323,7 @@ static BOOL WDLocked(void) {
     }
     WDLog(@"Thu gọn");
     _minimized = YES;
+    [_host takeKeyboard:NO];
     [self hideWindow];
     [self refresh];
 }
@@ -326,6 +332,7 @@ static BOOL WDLocked(void) {
     WDLog(@"Mở lại từ thu gọn");
     _minimized = NO;
     [self showWindow];
+    [_host takeKeyboard:YES];
     [self refresh];
 }
 

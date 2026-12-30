@@ -21,7 +21,9 @@ id WDGet(id object, NSString *name) {
 
 BOOL WDFlag(id object, NSString *name, BOOL fallback) {
     SEL selector = NSSelectorFromString(name);
-    char type = WDSignature(object, selector, 0).methodReturnType[0];
+    NSMethodSignature *signature = WDSignature(object, selector, 0);
+    if (!signature) return fallback;
+    char type = signature.methodReturnType[0];
     if (type != 'B' && type != 'c') return fallback;
     return ((BOOL (*)(id, SEL))objc_msgSend)(object, selector);
 }

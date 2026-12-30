@@ -206,6 +206,7 @@ static BOOL WDUpdateScene(id scene, BOOL foreground) {
     WDLog(@"Có khung hiển thị %@, số lớp=%lu", [view class], (unsigned long)self.layers.count);
     [self readKeyboard];
     if (self.onChange) self.onChange();
+    [self takeKeyboard:YES];
     _timer = [NSTimer scheduledTimerWithTimeInterval:0.5 target:self selector:@selector(check) userInfo:nil repeats:YES];
 }
 
@@ -271,6 +272,24 @@ static BOOL WDUpdateScene(id scene, BOOL foreground) {
     return YES;
 }
 
+- (void)takeKeyboard:(BOOL)take {
+    if (!_scene) return;
+    id workspace = WDGet((id)NSClassFromString(@"SBMainWorkspace"), @"sharedInstance") ?: WDGet((id)NSClassFromString(@"SBWorkspace"), @"mainWorkspace");
+    id controller = WDGet(workspace, @"keyboardFocusController");
+    SEL request = NSSelectorFromString(@"userFocusRequestForScene:reason:completion:"), remove = NSSelectorFromString(@"removeKeyboardFocusFromScene:");
+    @try {
+        if (take && [controller respondsToSelector:request]) {
+            void (^done)(void) = ^{ WDLog(@"iOS đã trả lời yêu cầu bàn phím"); };
+            ((void (*)(id, SEL, id, id, id))objc_msgSend)(controller, request, _scene, @"ChatHTPN", done);
+            WDLog(@"Xin bàn phím cho app trong khung");
+        } else if (!take && [controller respondsToSelector:remove]) {
+            ((void (*)(id, SEL, id))objc_msgSend)(controller, remove, _scene);
+        } else {
+            WDLog(@"THIẾU: bộ điều khiển bàn phím %@", [controller class]);
+        }
+    } @catch (NSException *exception) { WDLog(@"Xin bàn phím lỗi: %@", exception); }
+}
+
 #pragma mark Kết thúc
 
 - (void)endWithReason:(NSString *)reason {
@@ -284,6 +303,7 @@ static BOOL WDUpdateScene(id scene, BOOL foreground) {
     if (!_running) return;
     _running = NO;
     WDLog(@"Đóng %@, giữ app chạy=%d", _bundleID, keep);
+    if (_appView && !keep) [self takeKeyboard:NO];
     [_timer invalidate];
     _timer = nil;
     if (_watching) {

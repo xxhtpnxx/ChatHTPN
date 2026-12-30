@@ -9,6 +9,8 @@
 @property (nonatomic, copy) void (^onEnd)(NSString *reason);     // app thoát, hoặc không mở được
 - (instancetype)initWithBundleID:(NSString *)bundleID;
 - (void)start;
+// Bàn phím thuộc về app trong khung (YES) hay trả lại app phía sau (NO).
+- (void)takeKeyboard:(BOOL)take;
 - (void)stopKeepingApp:(BOOL)keep;      // keep: app đang được mở toàn màn hình, đừng đẩy về nền
 @end
 
