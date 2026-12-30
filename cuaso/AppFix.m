@@ -131,6 +131,6 @@ static __weak UIResponder *sResponder;
 @end
 
 __attribute__((constructor)) static void WDAppInit(void) {
-    static WDAppFix *fix;
+    static __attribute__((unused)) WDAppFix *fix;
     dispatch_async(dispatch_get_main_queue(), ^{ fix = [WDAppFix new]; });
 }
