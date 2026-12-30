@@ -24,7 +24,8 @@ static const CGFloat kBar = 42;
     WDHost *_host;
     CGPoint _origin, _grab, _bubbleGrab;
     int _size;                  // 0 nhỏ, 1 vừa, 2 to
-    BOOL _placed, _minimized;
+    BOOL _placed, _minimized, _typing;
+    CGFloat _beforeTyping;      // chỗ đứng của khung trước khi bàn phím đẩy lên
     NSTimer *_frontTimer;
 }
 
@@ -37,7 +38,7 @@ static const CGFloat kBar = 42;
 
 - (instancetype)init {
     if ((self = [super init])) {
-        _size = 1;
+        _size = MIN(MAX((int)WDNumber(@"size", 1), 0), 2);
         if ([NSFileManager.defaultManager fileExistsAtPath:kMarker]) {
             WDLog(@"Lần trước SpringBoard khởi động lại lúc cửa sổ đang mở, tự tắt bản thử");
             [NSFileManager.defaultManager removeItemAtPath:kMarker error:nil];
@@ -167,14 +168,15 @@ static BOOL WDLocked(void) {
     UIView *bar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 300, kBar)];
     bar.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     [bar addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(windowDragged:)]];
-    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(16, 0, 120, kBar)];
-    title.text = @"Zalo (thử)";
+    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(16, 0, 70, kBar)];
+    title.text = @"Zalo";
     title.textColor = UIColor.whiteColor;
     title.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
     [bar addSubview:title];
-    [bar addSubview:[self button:@"minus" label:@"Thu gọn" action:@selector(minimize) x:300 - 136]];
-    [bar addSubview:[self button:@"arrow.up.left.and.arrow.down.right" label:@"Đổi cỡ" action:@selector(resize) x:300 - 92]];
-    [bar addSubview:[self button:@"xmark" label:@"Đóng" action:@selector(closeTapped) x:300 - 48]];
+    [bar addSubview:[self button:@"minus" label:@"Thu gọn" action:@selector(minimize) x:300 - 172]];
+    [bar addSubview:[self button:@"plus.magnifyingglass" label:@"Đổi cỡ" action:@selector(resize) x:300 - 130]];
+    [bar addSubview:[self button:@"arrow.up.left.and.arrow.down.right" label:@"Mở toàn màn hình" action:@selector(fullScreen) x:300 - 88]];
+    [bar addSubview:[self button:@"xmark" label:@"Đóng" action:@selector(closeTapped) x:300 - 46]];
     [_card addSubview:bar];
 
     _clip = [UIView new];
@@ -196,14 +198,22 @@ static BOOL WDLocked(void) {
 }
 
 // App luôn nghĩ mình đang toàn màn hình, khung chỉ thu nhỏ hình lại. Cửa sổ chỉ to bằng khung nên chỗ khác vẫn bấm được.
+// Phần trống dành cho tai thỏ/Dynamic Island, trong khung thì không cần.
+- (CGFloat)crop {
+    CGFloat top = 0;
+    for (UIWindow *window in _window.windowScene.windows) if (window != _window && window != _bubbleWindow) top = MAX(top, window.safeAreaInsets.top);
+    return MAX(0, MIN(top, 62) - 10);
+}
+
 - (void)layout {
     CGSize screen = UIScreen.mainScreen.bounds.size;
     double widths[] = {0.6, 0.74, 0.88};
-    CGFloat scale = MIN(widths[_size], (screen.height - 100 - kBar) / screen.height);
-    CGSize size = CGSizeMake(round(screen.width * scale), round(screen.height * scale) + kBar);
+    CGFloat crop = self.crop, shown = screen.height - crop;
+    CGFloat scale = MIN(widths[_size], (screen.height - 70 - kBar) / shown);
+    CGSize size = CGSizeMake(round(screen.width * scale), round(shown * scale) + kBar);
     if (!_placed) {
         _placed = YES;
-        _origin = CGPointMake((screen.width - size.width) / 2, MAX(56, (screen.height - size.height) / 2));
+        _origin = CGPointMake(WDNumber(@"x", (screen.width - size.width) / 2), WDNumber(@"y", MAX(56, (screen.height - size.height) / 2)));
     }
     _origin.x = MIN(MAX(_origin.x, 60 - size.width), screen.width - 60);
     _origin.y = MIN(MAX(_origin.y, 50), screen.height - 90);
@@ -212,7 +222,7 @@ static BOOL WDLocked(void) {
     _clip.frame = CGRectMake(0, kBar, size.width, size.height - kBar);
     _canvas.transform = CGAffineTransformIdentity;
     _canvas.bounds = CGRectMake(0, 0, screen.width, screen.height);
-    _canvas.layer.position = CGPointZero;
+    _canvas.layer.position = CGPointMake(0, -crop * scale);
     _canvas.transform = CGAffineTransformMakeScale(scale, scale);
     _spinner.center = CGPointMake(size.width / 2, (size.height - kBar) / 2);
     _message.frame = CGRectInset(_clip.bounds, 24, 24);
@@ -277,7 +287,24 @@ static BOOL WDLocked(void) {
         if (view.superview != _canvas) [_canvas addSubview:view];
     }
     if (keyboard) [_canvas bringSubviewToFront:keyboard];
+    [self makeRoomForKeyboard:keyboard != nil];
     WDLog(@"Đã đặt vào khung: app=%d, bàn phím=%d, cỡ khung=%@", app != nil, keyboard != nil, NSStringFromCGSize(_clip.bounds.size));
+}
+
+// Khung đang nằm thấp hoặc lệch thì phím bị khuất: đưa hẳn vào màn hình, gõ xong trả về chỗ cũ.
+- (void)makeRoomForKeyboard:(BOOL)typing {
+    if (typing == _typing) return;
+    _typing = typing;
+    CGRect frame = _window.frame;
+    CGFloat lowest = UIScreen.mainScreen.bounds.size.height - 8 - frame.size.height;
+    if (typing) {
+        _beforeTyping = _origin.y;
+        if (_origin.y > lowest) _origin.y = MAX(50, lowest);
+    } else if (_beforeTyping > lowest) {
+        _origin.y = _beforeTyping;
+    }
+    frame.origin = _origin;
+    if (!CGRectEqualToRect(frame, _window.frame)) [UIView animateWithDuration:0.25 animations:^{ self->_window.frame = frame; }];
 }
 
 - (void)hostEnded:(NSString *)reason {
@@ -301,6 +328,7 @@ static BOOL WDLocked(void) {
     _host.onEnd = nil;
     _host = nil;
     _minimized = NO;
+    _typing = NO;
     for (UIView *view in _canvas.subviews.copy) [view removeFromSuperview];
     [NSFileManager.defaultManager removeItemAtPath:kMarker error:nil];
 }
@@ -310,6 +338,14 @@ static BOOL WDLocked(void) {
     [self cleanUp];
     [host stopKeepingApp:keepApp];
     if (_window && !_window.hidden) [self hideWindow];
+}
+
+- (void)fullScreen {
+    WDLog(@"Mở toàn màn hình");
+    [self close:YES];
+    [self refresh];
+    // Để khung nhả màn hình của app xong đã.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ WDOpenFullScreen(kZalo); });
 }
 
 - (void)closeTapped {
@@ -339,6 +375,7 @@ static BOOL WDLocked(void) {
 
 - (void)resize {
     _size = (_size + 1) % 3;
+    WDSetNumber(@"size", _size);
     [UIView animateWithDuration:0.22 animations:^{ [self layout]; }];
 }
 
@@ -353,6 +390,10 @@ static BOOL WDLocked(void) {
     CGRect frame = _window.frame;
     frame.origin = _origin;
     _window.frame = frame;
+    if (pan.state != UIGestureRecognizerStateEnded) return;
+    _beforeTyping = 0;      // tự tay kéo rồi thì đừng trả về chỗ cũ
+    WDSetNumber(@"x", _origin.x);
+    WDSetNumber(@"y", _origin.y);
 }
 
 @end

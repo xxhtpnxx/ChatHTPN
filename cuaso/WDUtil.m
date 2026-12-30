@@ -108,3 +108,19 @@ void WDSetEnabled(BOOL enabled) {
     CFPreferencesSetAppValue(CFSTR("enabled"), enabled ? kCFBooleanTrue : kCFBooleanFalse, WD_DOMAIN);
     CFPreferencesAppSynchronize(WD_DOMAIN);
 }
+
+double WDNumber(NSString *key, double fallback) {
+    id value = CFBridgingRelease(CFPreferencesCopyAppValue((__bridge CFStringRef)key, WD_DOMAIN));
+    return [value isKindOfClass:NSNumber.class] ? [value doubleValue] : fallback;
+}
+
+void WDSetNumber(NSString *key, double value) {
+    CFPreferencesSetAppValue((__bridge CFStringRef)key, (__bridge CFNumberRef)@(value), WD_DOMAIN);
+    CFPreferencesAppSynchronize(WD_DOMAIN);
+}
+
+void WDOpenFullScreen(NSString *bundleID) {
+    SEL launch = NSSelectorFromString(@"launchApplicationWithIdentifier:suspended:");
+    UIApplication *springboard = UIApplication.sharedApplication;
+    if ([springboard respondsToSelector:launch]) ((void (*)(id, SEL, id, BOOL))objc_msgSend)(springboard, launch, bundleID, NO);
+}

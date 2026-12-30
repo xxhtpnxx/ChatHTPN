@@ -13,3 +13,6 @@ NSString *WDLogText(void);
 NSString *WDFrontmostApp(void);
 BOOL WDEnabled(void);
 void WDSetEnabled(BOOL enabled);
+double WDNumber(NSString *key, double fallback);
+void WDSetNumber(NSString *key, double value);
+void WDOpenFullScreen(NSString *bundleID);
