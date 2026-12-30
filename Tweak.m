@@ -14,28 +14,51 @@ static void CHSafely(dispatch_block_t block) {
     });
 }
 
-// Có thư mục này thì phần chạy trong Zalo/Messenger mới lưu ảnh. Giữ tối đa 600 ảnh mới nhất.
-static void CHPrepareFaces(void) {
-    BOOL enabled = CHPrefs.enabled;
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+// Dọn thư mục chung và đặt các file đánh dấu cho phần chạy trong Zalo/Messenger.
+static void CHPrepareFolder(void) {
+    BOOL enabled = CHPrefs.enabled, history = CHPrefs.savesHistory;
+    NSMutableSet<NSString *> *blocked = [NSMutableSet set];
+    for (NSString *key in CHPrefs.blockedChats) {
+        NSRange bar = [key rangeOfString:@"|"];
+        if (bar.location != NSNotFound) [blocked addObject:CHChatFile([key substringToIndex:bar.location], [key substringFromIndex:bar.location + 1], @".x").lastPathComponent];
+    }
+    static dispatch_queue_t queue;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ queue = dispatch_queue_create("com.htpn.chathtpn.folder", DISPATCH_QUEUE_SERIAL); });
+    dispatch_async(queue, ^{
         NSFileManager *files = NSFileManager.defaultManager;
         if (!enabled) {
-            [files removeItemAtPath:kCHFaceFolder error:nil];
+            // Tắt tweak: ngừng lưu nhưng không tự ý xoá tin đã lưu.
+            [files removeItemAtPath:CHHistoryMarker() error:nil];
             return;
         }
         NSError *error = nil;
-        if (![files createDirectoryAtPath:kCHFaceFolder withIntermediateDirectories:YES attributes:nil error:&error]) CHLog(@"Không tạo được thư mục ảnh: %@", error);
-        NSURL *folder = [NSURL fileURLWithPath:kCHFaceFolder isDirectory:YES];
-        NSArray<NSURL *> *all = [files contentsOfDirectoryAtURL:folder includingPropertiesForKeys:@[NSURLContentModificationDateKey] options:0 error:nil];
-        CHLog(@"Đang có %lu ảnh đại diện đã lưu", (unsigned long)all.count);
-        if (all.count <= 600) return;
-        all = [all sortedArrayUsingComparator:^NSComparisonResult(NSURL *a, NSURL *b) {
-            NSDate *first = nil, *second = nil;
-            [a getResourceValue:&first forKey:NSURLContentModificationDateKey error:nil];
-            [b getResourceValue:&second forKey:NSURLContentModificationDateKey error:nil];
-            return [second ?: NSDate.distantPast compare:first ?: NSDate.distantPast];
-        }];
-        for (NSUInteger i = 600; i < all.count; i++) [files removeItemAtURL:all[i] error:nil];
+        if (![files createDirectoryAtPath:kCHFolder withIntermediateDirectories:YES attributes:nil error:&error]) CHLog(@"Không tạo được thư mục: %@", error);
+        if (history) [files createFileAtPath:CHHistoryMarker() contents:NSData.data attributes:nil];
+        else [files removeItemAtPath:CHHistoryMarker() error:nil];
+
+        NSMutableArray<NSString *> *faces = [NSMutableArray array];
+        NSMutableDictionary<NSString *, NSDate *> *dates = [NSMutableDictionary dictionary];
+        NSInteger saved = 0;
+        for (NSString *name in [files contentsOfDirectoryAtPath:kCHFolder error:nil]) {
+            NSString *path = [kCHFolder stringByAppendingPathComponent:name];
+            NSDate *date = [files attributesOfItemAtPath:path error:nil].fileModificationDate ?: NSDate.distantPast;
+            if ([name hasSuffix:@"-2.jpg"]) {
+                [faces addObject:path];
+                dates[path] = date;
+            } else if ([name hasSuffix:@".jpg"]) {
+                [files removeItemAtPath:path error:nil];        // ảnh của bản cũ, có thể dính số phút ở góc
+            } else if ([name hasSuffix:@".json"]) {
+                if (-date.timeIntervalSinceNow > CH_MAX_AGE) [files removeItemAtPath:path error:nil];
+                else saved++;
+            } else if ([name hasSuffix:@".x"] && ![blocked containsObject:name]) {
+                [files removeItemAtPath:path error:nil];
+            }
+        }
+        for (NSString *name in blocked) [files createFileAtPath:[kCHFolder stringByAppendingPathComponent:name] contents:NSData.data attributes:nil];
+        [faces sortUsingComparator:^NSComparisonResult(NSString *a, NSString *b) { return [dates[b] compare:dates[a]]; }];
+        for (NSUInteger i = 600; i < faces.count; i++) [files removeItemAtPath:faces[i] error:nil];
+        CHLog(@"Đang có %lu ảnh đại diện, %ld file tin nhắn", (unsigned long)faces.count, (long)saved);
     });
 }
 
@@ -75,7 +98,7 @@ static void CHHook(const char *className, NSString *name, unsigned int arguments
 __attribute__((constructor)) static void CHInit(void) {
     @autoreleasepool {
         [CHPrefs reload];
-        CHPrepareFaces();
+        CHPrepareFolder();
         CHLog(@"Khởi động trên iOS %@", NSProcessInfo.processInfo.operatingSystemVersionString);
         const char *dispatcher = "NCNotificationDispatcher";
         CHHook(dispatcher, @"postNotificationWithRequest:", 1, (IMP)hook_post, &orig_post);
@@ -93,8 +116,17 @@ __attribute__((constructor)) static void CHInit(void) {
             CHSafely(^{
                 [CHPrefs reload];
                 [CHStore.shared dropDisallowed];
-                CHPrepareFaces();
+                CHPrepareFolder();
             });
+        });
+        notify_register_dispatch(CH_META_NOTE, &token, main, ^(int t) {
+            CHSafely(^{ [CHStore.shared readMeta]; });
+        });
+        notify_register_dispatch("com.htpn.chathtpn/clear", &token, main, ^(int t) {
+            CHSafely(^{ [CHStore.shared clearHistory]; });
+        });
+        notify_register_dispatch("com.htpn.chathtpn/rules", &token, main, ^(int t) {
+            CHSafely(^{ CHPrepareFolder(); });
         });
         notify_register_dispatch(CH_FACE_NOTE, &token, main, ^(int t) {
             CHSafely(^{ [CHStore.shared reloadFaces]; });

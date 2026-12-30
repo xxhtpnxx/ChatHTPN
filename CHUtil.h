@@ -19,5 +19,18 @@ void CHOpenApp(NSString *bundleID);
 @property (class, readonly) BOOL enabled;
 @property (class, readonly) CGFloat bubbleSize;
 @property (class, readonly) NSInteger theme;     // 0 tối, 1 sáng xanh, 2 đen tím
+@property (class, readonly) BOOL savesHistory;
+@property (class, readonly) BOOL showsUsers;
+@property (class, readonly) BOOL showsGroups;
 + (BOOL)allowsApp:(NSString *)bundleID;
+
+// Lọc theo từng chat. key là "app|tên".
++ (BOOL)allowsChat:(NSString *)key group:(BOOL)group;
++ (void)setRule:(BOOL)allowed forChat:(NSString *)key;
++ (NSArray<NSString *> *)blockedChats;
+
+// Các chat đã gặp, để trang Cài đặt liệt kê. group nil nếu chưa chắc.
++ (NSNumber *)groupOfChat:(NSString *)key;
++ (NSInteger)countNamePrefix:(NSString *)key;           // số lần tin có dạng "Tên: nội dung"
++ (void)rememberChat:(NSString *)key app:(NSString *)app name:(NSString *)name group:(NSNumber *)group prefix:(BOOL)prefix;
 @end

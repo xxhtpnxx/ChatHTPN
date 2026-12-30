@@ -4,7 +4,7 @@
 @property (nonatomic, copy) NSString *identifier;
 @property (nonatomic, copy) NSString *sender;       // chỉ có trong nhóm
 @property (nonatomic, copy) NSString *text;
-@property (nonatomic, strong) NSDate *date;
+@property (nonatomic, strong) NSDate *date;         // có thể nil với tin cũ đọc từ app
 @property (nonatomic) BOOL mine;
 @end
 
@@ -16,6 +16,9 @@
 @property (nonatomic) BOOL realAvatar;
 @property (nonatomic, strong) NSMutableArray<CHMessage *> *messages;
 @property (nonatomic) NSInteger unread;
+@property (nonatomic) BOOL group;
+@property (nonatomic, copy) NSArray<CHMessage *> *older;     // tin cũ đã lưu, chưa đưa vào messages
+@property (nonatomic) BOOL olderLoaded;
 @property (nonatomic, strong) id request;           // NCNotificationRequest mới nhất
 @property (nonatomic, readonly) BOOL canReply;
 @end
@@ -35,6 +38,10 @@
 - (void)removeAll;
 - (void)dropDisallowed;
 - (void)addTestChat;
+- (void)prepareOlder:(CHChat *)chat;                // tìm tin cũ đã lưu
+- (NSInteger)loadOlder:(CHChat *)chat;              // đưa tin cũ lên đầu, trả về số tin thêm
+- (void)clearHistory;
+- (void)readMeta;                                   // tên và loại chat do Zalo/Messenger báo sang
 - (void)reloadFaces;        // có ảnh mới từ Zalo/Messenger
 
 - (void)reply:(NSString *)text to:(CHChat *)chat completion:(void (^)(BOOL accepted))completion;

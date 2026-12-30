@@ -115,6 +115,9 @@ static BOOL sEnabled = YES;
 static CGFloat sSize = 58;
 static NSInteger sTheme = 0;
 static NSSet<NSString *> *sApps;
+static BOOL sHistory = YES, sUsers = YES, sGroups = YES, sNewGroupsOff = NO;
+static NSDictionary *sRules;
+static NSMutableDictionary<NSString *, NSDictionary *> *sChats;
 
 @implementation CHPrefs
 
@@ -136,6 +139,21 @@ static NSSet<NSString *> *sApps;
     id theme = [self valueFor:@"theme"];
     sTheme = [theme respondsToSelector:@selector(integerValue)] ? MIN(MAX([theme integerValue], 0), 2) : 0;
 
+    sHistory = [self flag:@"history" fallback:YES];
+    sUsers = [self flag:@"users" fallback:YES];
+    sGroups = [self flag:@"groups" fallback:YES];
+    sNewGroupsOff = [self flag:@"newGroupsOff" fallback:NO];
+    id rules = [self valueFor:@"rules"];
+    sRules = [rules isKindOfClass:NSDictionary.class] ? rules : @{};
+    if (!sChats) {
+        sChats = [NSMutableDictionary dictionary];
+        id chats = [self valueFor:@"chats"];
+        if ([chats isKindOfClass:NSDictionary.class]) for (NSString *key in chats) {
+            NSDictionary *info = [chats objectForKey:key];
+            if ([info isKindOfClass:NSDictionary.class]) sChats[key] = info;
+        }
+    }
+
     NSMutableSet *apps = [NSMutableSet set];
     if ([self flag:@"zalo" fallback:YES]) [apps addObject:@"vn.com.vng.zingalo"];
     if ([self flag:@"messenger" fallback:YES]) [apps addObject:@"com.facebook.Messenger"];
@@ -152,6 +170,69 @@ static NSSet<NSString *> *sApps;
 + (BOOL)enabled { return sEnabled; }
 + (NSInteger)theme { return sTheme; }
 + (CGFloat)bubbleSize { return sSize; }
++ (BOOL)savesHistory { return sHistory; }
++ (BOOL)showsUsers { return sUsers; }
++ (BOOL)showsGroups { return sGroups; }
+
++ (BOOL)allowsChat:(NSString *)key group:(BOOL)group {
+    if (group ? !sGroups : !sUsers) return NO;
+    id rule = key ? sRules[key] : nil;
+    if ([rule isKindOfClass:NSNumber.class]) return [rule boolValue];
+    return !(group && sNewGroupsOff);
+}
+
++ (void)save:(id)value forKey:(NSString *)key {
+    CFPreferencesSetAppValue((__bridge CFStringRef)key, (__bridge CFPropertyListRef)value, (__bridge CFStringRef)kDomain);
+    CFPreferencesAppSynchronize((__bridge CFStringRef)kDomain);
+}
+
++ (void)setRule:(BOOL)allowed forChat:(NSString *)key {
+    if (!key) return;
+    NSMutableDictionary *rules = sRules.mutableCopy ?: [NSMutableDictionary dictionary];
+    rules[key] = @(allowed);
+    sRules = rules.copy;
+    [self save:sRules forKey:@"rules"];
+}
+
++ (NSArray<NSString *> *)blockedChats {
+    NSMutableArray *keys = [NSMutableArray array];
+    for (NSString *key in sRules) if ([sRules[key] isKindOfClass:NSNumber.class] && ![sRules[key] boolValue]) [keys addObject:key];
+    return keys;
+}
+
++ (NSNumber *)groupOfChat:(NSString *)key {
+    id group = sChats[key][@"g"];
+    return [group isKindOfClass:NSNumber.class] ? group : nil;
+}
+
++ (NSInteger)countNamePrefix:(NSString *)key {
+    id count = sChats[key][@"p"];
+    return [count isKindOfClass:NSNumber.class] ? [count integerValue] : 0;
+}
+
++ (void)rememberChat:(NSString *)key app:(NSString *)app name:(NSString *)name group:(NSNumber *)group prefix:(BOOL)prefix {
+    if (!key || !app || !name) return;
+    NSMutableDictionary *info = [NSMutableDictionary dictionaryWithDictionary:@{@"a": app, @"n": name}];
+    NSNumber *known = group ?: [self groupOfChat:key];
+    if (known) info[@"g"] = known;
+    // Gặp vài lần là đủ để đoán là nhóm. Một tin thường không có "Tên:" thì tính lại từ đầu.
+    info[@"p"] = @(prefix ? MIN([self countNamePrefix:key] + 1, 3) : group ? [self countNamePrefix:key] : 0);
+    info[@"d"] = @((NSInteger)(NSDate.date.timeIntervalSince1970 / 86400));
+    if ([sChats[key] isEqual:info]) return;
+    sChats[key] = info;
+    if (sChats.count > 300) {
+        NSArray *old = [sChats keysSortedByValueUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) { return [a[@"d"] compare:b[@"d"]]; }];
+        [sChats removeObjectForKey:old.firstObject];
+    }
+    static BOOL scheduled;
+    if (scheduled) return;
+    scheduled = YES;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        scheduled = NO;
+        [self save:sChats.copy forKey:@"chats"];
+    });
+}
+
 + (BOOL)allowsApp:(NSString *)bundleID { return bundleID && [sApps containsObject:bundleID]; }
 
 @end

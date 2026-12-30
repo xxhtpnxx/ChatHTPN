@@ -4,11 +4,15 @@ Bong bóng chat nổi kiểu Android cho iOS 16 rootless. Mặc định bật ch
 
 - Chạm bong bóng để xem các tin vừa nhận, trả lời nhanh nếu app có nút Trả lời trong thông báo.
 - Kéo để di chuyển, thả vào dấu X để tắt.
-- Nội dung lấy từ thông báo, chỉ giữ trong bộ nhớ, respring là hết.
+- Lọc riêng từng nhóm, từng người; xem lại tin cũ đã lưu.
 
 Push lên `main` sẽ tự build và đăng `.deb` lên Releases, DebHTPN tự nhận.
 
-## Ảnh đại diện
+## Dữ liệu trên máy
 
-Khi mở Zalo hoặc Messenger, tweak lưu ảnh nhỏ của các chat đang thấy vào `/var/jb/var/mobile/Documents/HTPN-Chat` (tên file đã băm), để bong bóng dùng.
-Có sẵn khách trong ZaloHTPN/MessHTPN thì dùng luôn ảnh ở `HTPN-Chung`. Tắt tweak trong Cài đặt thì thư mục ảnh bị xóa.
+Mọi thứ nằm trong `/var/jb/var/mobile/Documents/HTPN-Chat`, không gửi đi đâu và **không có mật khẩu**:
+
+- Ảnh đại diện của các chat từng thấy trong Zalo, Messenger. Khách trong ZaloHTPN/MessHTPN thì dùng luôn ảnh ở `HTPN-Chung`.
+- Tin từng đến bong bóng và tin đang hiện khi mở chat, tối đa 200 tin mỗi chat, 30 ngày. Tắt hoặc xoá trong Cài đặt > ChatHTPN.
+
+Chat đã tắt bong bóng thì không lưu tin.

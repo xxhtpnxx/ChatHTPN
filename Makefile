@@ -11,7 +11,7 @@ ChatHTPN_CFLAGS = -fobjc-arc
 ChatHTPN_FRAMEWORKS = UIKit Foundation CoreGraphics QuartzCore
 
 # Chạy trong Zalo và Messenger để lấy ảnh đại diện
-ChatHTPNFaces_FILES = Faces/CHFaces.m Faces/CHZalo.m Faces/CHMess.m
+ChatHTPNFaces_FILES = Faces/CHFaces.m Faces/CHZalo.m Faces/CHMess.m Faces/CHHistory.m
 ChatHTPNFaces_CFLAGS = -fobjc-arc -Wno-unused-function
 ChatHTPNFaces_FRAMEWORKS = UIKit Foundation CoreGraphics QuartzCore
 

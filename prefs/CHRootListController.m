@@ -1,4 +1,5 @@
 #import "CHPreferences.h"
+#import "CHChatListController.h"
 #import <notify.h>
 
 @interface CHRootListController : PSListController
@@ -17,6 +18,20 @@
 
 - (void)showAgain {
     notify_post("com.htpn.chathtpn/show");
+}
+
+- (void)chooseChats {
+    [self.navigationController pushViewController:[CHChatListController new] animated:YES];
+}
+
+- (void)clearHistory {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Xoá tin nhắn đã lưu?"
+        message:@"Chỉ xoá bản lưu của bong bóng. Tin trong Zalo và Messenger vẫn còn." preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Xoá hết" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+        notify_post("com.htpn.chathtpn/clear");
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
 }
 
 - (void)shareLog {

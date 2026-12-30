@@ -1,5 +1,6 @@
 // Đọc tên và ảnh của chat đang mở trong Messenger. Phần dò màn hình lấy từ MessHTPN (HTThread.m).
 #import "CHFaces.h"
+#import "CHHistory.h"
 #import <objc/runtime.h>
 
 static BOOL HTMatch(NSString *s, NSString *pattern) {
@@ -258,6 +259,8 @@ static UIViewController *HTChatController(UIWindowScene *scene) {
 }
 
 #pragma mark -
+
+UIViewController *CHMessController(UIWindowScene *scene) { return HTChatController(scene); }
 
 BOOL CHMessChat(UIWindowScene *scene, NSString **name, UIImage *(^*photo)(void)) {
     UIViewController *vc = HTChatController(scene);

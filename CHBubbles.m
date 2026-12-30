@@ -1,6 +1,7 @@
 #import "CHBubbles.h"
 #import "CHStore.h"
 #import "CHUtil.h"
+#import <notify.h>
 
 #pragma mark - Màu
 
@@ -81,6 +82,41 @@ static UIColor *CHColor(uint32_t rgb) {
 
 @end
 
+#pragma mark - Avatar kèm tên trong khay
+
+@interface CHTile : UIControl
+@property (nonatomic, readonly) CHChat *chat;
+- (instancetype)initWithChat:(CHChat *)chat selected:(BOOL)selected;
+@end
+
+@implementation CHTile
+- (instancetype)initWithChat:(CHChat *)chat selected:(BOOL)selected {
+    if ((self = [super initWithFrame:CGRectMake(0, 0, 72, 84)])) {
+        _chat = chat;
+        CHTheme theme = CHCurrentTheme();
+        UIView *ring = [[UIView alloc] initWithFrame:CGRectMake(5, 0, 62, 62)];
+        ring.layer.cornerRadius = 31;
+        ring.layer.borderWidth = selected ? 3 : 0;
+        ring.layer.borderColor = CHColor(theme.accent).CGColor;
+        CHHead *head = [[CHHead alloc] initWithFrame:CGRectMake(5, 0, 62, 62)];
+        [head showChat:chat badge:chat.unread];
+        UILabel *name = [[UILabel alloc] initWithFrame:CGRectMake(2, 65, 68, 16)];
+        name.text = chat.title;
+        name.textAlignment = NSTextAlignmentCenter;
+        name.font = [UIFont systemFontOfSize:11.5 weight:selected ? UIFontWeightSemibold : UIFontWeightRegular];
+        name.textColor = CHColor(selected ? theme.text : theme.sub);
+        for (UIView *view in @[ring, head, name]) {
+            view.userInteractionEnabled = NO;
+            [self addSubview:view];
+        }
+        self.isAccessibilityElement = YES;
+        self.accessibilityLabel = head.accessibilityLabel;
+        self.accessibilityTraits = UIAccessibilityTraitButton | (selected ? UIAccessibilityTraitSelected : 0);
+    }
+    return self;
+}
+@end
+
 #pragma mark - Ô tin nhắn
 
 @interface CHMessageCell : UITableViewCell
@@ -147,8 +183,8 @@ static UIColor *CHColor(uint32_t rgb) {
     }
     CHTheme theme = CHCurrentTheme();
     // Chỉ hiện giờ ở tin đầu, hoặc khi cách tin trước từ 5 phút.
-    BOOL showTime = !previous || [message.date timeIntervalSinceDate:previous.date] >= 300;
-    NSDateFormatter *formatter = [NSCalendar.currentCalendar isDateInToday:message.date] ? today : older;
+    BOOL showTime = message.date && (!previous.date || [message.date timeIntervalSinceDate:previous.date] >= 300);
+    NSDateFormatter *formatter = message.date && [NSCalendar.currentCalendar isDateInToday:message.date] ? today : older;
     _time.text = showTime ? [formatter stringFromDate:message.date] : nil;
     _time.textColor = CHColor(theme.sub);
     _timeHeight.constant = showTime ? 28 : 0;
@@ -194,6 +230,12 @@ static UIColor *CHColor(uint32_t rgb) {
     BOOL _placed, _open, _overTrash, _sending, _hidden;
 
     UIButton *_hideAll, *_closeAll;
+    UIView *_tray;
+    UILabel *_empty;
+    NSArray<UIButton *> *_chips;
+    NSInteger _filter;              // 0 tất cả, 1 cá nhân, 2 nhóm
+    UIButton *_bell, *_olderButton;
+    NSString *_shown;               // chat và số tin đang hiện, để biết khi nào cần cuộn xuống cuối
     UIView *_dim, *_card, *_header, *_headerLine, *_inputLine;
     UIScrollView *_row;
     UIImageView *_face;
@@ -277,19 +319,14 @@ static UIColor *CHColor(uint32_t rgb) {
     return button;
 }
 
-- (UIButton *)pillWithTitle:(NSString *)title symbol:(NSString *)symbol action:(SEL)action {
-    UIButtonConfiguration *style = [UIButtonConfiguration filledButtonConfiguration];
-    style.attributedTitle = [[NSAttributedString alloc] initWithString:title
-        attributes:@{NSFontAttributeName: [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold]}];
-    style.image = [UIImage systemImageNamed:symbol withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:12 weight:UIImageSymbolWeightSemibold]];
-    style.imagePadding = 6;
-    style.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
-    style.contentInsets = NSDirectionalEdgeInsetsMake(0, 10, 0, 10);
-    style.baseBackgroundColor = [UIColor colorWithWhite:0.12 alpha:0.85];
-    style.baseForegroundColor = UIColor.whiteColor;
-    UIButton *button = [UIButton buttonWithConfiguration:style primaryAction:nil];
-    [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
-    return button;
+- (UIButton *)chipWithTitle:(NSString *)title index:(NSInteger)index {
+    UIButton *chip = [UIButton buttonWithType:UIButtonTypeCustom];
+    [chip setTitle:title forState:UIControlStateNormal];
+    chip.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
+    chip.layer.cornerRadius = 17;
+    chip.tag = index;
+    [chip addTarget:self action:@selector(filterPicked:) forControlEvents:UIControlEventTouchUpInside];
+    return chip;
 }
 
 - (void)applyTheme {
@@ -301,6 +338,17 @@ static UIColor *CHColor(uint32_t rgb) {
     _title.textColor = CHColor(theme.headerText);
     _appName.textColor = CHColor(theme.headerSub);
     for (UIButton *button in @[_minButton, _openButton, _closeButton]) button.tintColor = CHColor(theme.headerText);
+    _tray.backgroundColor = CHColor(theme.card);
+    _empty.textColor = CHColor(theme.sub);
+    _hideAll.tintColor = _closeAll.tintColor = CHColor(theme.text);
+    for (UIButton *chip in _chips) {
+        BOOL on = chip.tag == _filter;
+        chip.backgroundColor = CHColor(on ? theme.accent : theme.incoming);
+        [chip setTitleColor:on ? UIColor.whiteColor : CHColor(theme.text) forState:UIControlStateNormal];
+        chip.accessibilityTraits = UIAccessibilityTraitButton | (on ? UIAccessibilityTraitSelected : 0);
+    }
+    _olderButton.backgroundColor = CHColor(theme.incoming);
+    [_olderButton setTitleColor:CHColor(theme.text) forState:UIControlStateNormal];
     _note.textColor = CHColor(theme.sub);
     _field.backgroundColor = CHColor(theme.field);
     _field.textColor = CHColor(theme.text);
@@ -317,7 +365,18 @@ static UIColor *CHColor(uint32_t rgb) {
     [_dim addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(collapse)]];
     _row = [UIScrollView new];
     _row.showsHorizontalScrollIndicator = NO;
-    _row.clipsToBounds = NO;
+    _row.contentInset = UIEdgeInsetsMake(0, 6, 0, 6);
+    _tray = [UIView new];
+    _tray.layer.cornerRadius = 24;
+    _tray.layer.cornerCurve = kCACornerCurveContinuous;
+    _tray.clipsToBounds = YES;
+    _empty = [UILabel new];
+    _empty.font = [UIFont systemFontOfSize:13];
+    _empty.textAlignment = NSTextAlignmentCenter;
+    _chips = @[[self chipWithTitle:@"Tất cả" index:0], [self chipWithTitle:@"Cá nhân" index:1], [self chipWithTitle:@"Nhóm" index:2]];
+    _hideAll = [self buttonWithSymbol:@"eye.slash" label:@"Ẩn tất cả" action:@selector(hideEverything)];
+    _closeAll = [self buttonWithSymbol:@"xmark" label:@"Đóng tất cả" action:@selector(closeEverything)];
+    for (UIView *item in [_chips arrayByAddingObjectsFromArray:@[_hideAll, _closeAll, _row, _empty]]) [_tray addSubview:item];
 
     _card = [UIView new];
     _card.layer.cornerRadius = 24;
@@ -339,6 +398,13 @@ static UIColor *CHColor(uint32_t rgb) {
     _minButton = [self buttonWithSymbol:@"chevron.down" label:@"Thu gọn" action:@selector(collapse)];
     _openButton = [self buttonWithSymbol:@"arrow.up.forward.app" label:@"Mở app" action:@selector(openCurrent)];
     _closeButton = [self buttonWithSymbol:@"trash" label:@"Xoá bong bóng này" action:@selector(removeCurrent)];
+
+    _bell = [self buttonWithSymbol:@"bell" label:@"Tắt bong bóng chat này" action:@selector(toggleBell)];
+    _olderButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    [_olderButton setTitle:@"Xem tin cũ hơn" forState:UIControlStateNormal];
+    _olderButton.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
+    _olderButton.layer.cornerRadius = 17;
+    [_olderButton addTarget:self action:@selector(showOlder) forControlEvents:UIControlEventTouchUpInside];
 
     _table = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];
     _table.backgroundColor = UIColor.clearColor;
@@ -365,11 +431,8 @@ static UIColor *CHColor(uint32_t rgb) {
     _send.tintColor = UIColor.whiteColor;
     _send.layer.cornerRadius = 20;
 
-    for (UIView *item in @[_header, _headerLine, _table, _inputLine, _note, _field, _send, _minButton, _face, _title, _appName, _openButton, _closeButton]) [box addSubview:item];
-    _hideAll = [self pillWithTitle:@"Ẩn tất cả" symbol:@"eye.slash" action:@selector(hideEverything)];
-    _closeAll = [self pillWithTitle:@"Đóng tất cả" symbol:@"xmark" action:@selector(closeEverything)];
-
-    for (UIView *item in @[_dim, _row, _card, _hideAll, _closeAll]) {
+    for (UIView *item in @[_header, _headerLine, _table, _inputLine, _note, _field, _send, _minButton, _face, _title, _appName, _bell, _openButton, _closeButton]) [box addSubview:item];
+    for (UIView *item in @[_dim, _tray, _card]) {
         item.hidden = YES;
         [view addSubview:item];
     }
@@ -471,16 +534,18 @@ static UIColor *CHColor(uint32_t rgb) {
     if (_open || CHStore.shared.chats.count == 0) return;
     _open = YES;
     _keyboard = 0;
+    _filter = 0;
+    _shown = nil;
     _current = CHStore.shared.chats.firstObject;
     _head.hidden = YES;
-    _dim.hidden = _row.hidden = _card.hidden = _hideAll.hidden = _closeAll.hidden = NO;
+    _dim.hidden = _tray.hidden = _card.hidden = NO;
     _window.frame = self.screen;
     [_window makeKeyWindow];
     [self reloadCard];
-    _card.alpha = _dim.alpha = _row.alpha = _hideAll.alpha = _closeAll.alpha = 0;
+    _card.alpha = _dim.alpha = _tray.alpha = 0;
     _card.transform = CGAffineTransformMakeScale(0.92, 0.92);
     [UIView animateWithDuration:0.22 animations:^{
-        self->_card.alpha = self->_dim.alpha = self->_row.alpha = self->_hideAll.alpha = self->_closeAll.alpha = 1;
+        self->_card.alpha = self->_dim.alpha = self->_tray.alpha = 1;
         self->_card.transform = CGAffineTransformIdentity;
     }];
 }
@@ -490,12 +555,12 @@ static UIColor *CHColor(uint32_t rgb) {
     _open = NO;
     [_field resignFirstResponder];
     [_window resignKeyWindow];
-    _dim.hidden = _row.hidden = _card.hidden = _hideAll.hidden = _closeAll.hidden = YES;
+    _dim.hidden = _tray.hidden = _card.hidden = YES;
     _head.hidden = NO;
     _current = nil;
     _field.text = nil;
     [self layoutClosed];
-    [self refresh];
+    [CHStore.shared dropDisallowed];     // bỏ các chat vừa tắt chuông, rồi gọi lại refresh
 }
 
 - (void)reloadCard {
@@ -504,30 +569,65 @@ static UIColor *CHColor(uint32_t rgb) {
         [CHStore.shared markRead:_current];     // sẽ gọi lại refresh
         return;
     }
-    for (UIView *view in _row.subviews.copy) if ([view isKindOfClass:CHHead.class]) [view removeFromSuperview];
-    CGFloat side = CHPrefs.bubbleSize + 10, x = 0;
+    for (UIView *view in _row.subviews.copy) if ([view isKindOfClass:CHTile.class]) [view removeFromSuperview];
+    CGFloat x = 0;
     for (CHChat *chat in CHStore.shared.chats) {
-        CHHead *head = [[CHHead alloc] initWithFrame:CGRectMake(x, 0, side, side)];
-        [head showChat:chat badge:chat.unread];
-        head.alpha = chat == _current ? 1 : 0.6;
-        [head addTarget:self action:@selector(picked:) forControlEvents:UIControlEventTouchUpInside];
-        [_row addSubview:head];
-        x += side + 4;
+        if (_filter != 0 && chat.group != (_filter == 2)) continue;
+        CHTile *tile = [[CHTile alloc] initWithChat:chat selected:chat == _current];
+        tile.frame = CGRectOffset(tile.bounds, x, 0);
+        [tile addTarget:self action:@selector(picked:) forControlEvents:UIControlEventTouchUpInside];
+        [_row addSubview:tile];
+        x += tile.bounds.size.width;
     }
-    _row.contentSize = CGSizeMake(x, side);
+    _row.contentSize = CGSizeMake(x, 84);
+    _empty.hidden = x > 0;
+    _empty.text = _filter == 2 ? @"Chưa có nhóm nào nhắn" : @"Chưa có ai nhắn riêng";
 
     [self applyTheme];
     _title.text = _current.title;
-    _appName.text = CHAppName(_current.app);
+    _appName.text = [CHAppName(_current.app) stringByAppendingString:_current.group ? @" · Nhóm" : @""];
+    BOOL allowed = [CHPrefs allowsChat:_current.key group:_current.group];
+    UIImageSymbolConfiguration *size = [UIImageSymbolConfiguration configurationWithPointSize:18 weight:UIImageSymbolWeightMedium];
+    [_bell setImage:[UIImage systemImageNamed:allowed ? @"bell" : @"bell.slash.fill" withConfiguration:size] forState:UIControlStateNormal];
+    _bell.tintColor = allowed ? CHColor(CHCurrentTheme().headerText) : UIColor.systemOrangeColor;
+    _bell.accessibilityLabel = allowed ? @"Tắt bong bóng chat này" : @"Bật lại bong bóng chat này";
+    [CHStore.shared prepareOlder:_current];
     _face.image = _current.avatar;
     BOOL reply = _current.canReply;
     _field.hidden = _send.hidden = !reply;
     if (!_sending) {
-        _note.text = reply ? nil : [NSString stringWithFormat:@"%@ không cho trả lời từ thông báo này. Bấm nút mở app ở góc trên để trả lời.", CHAppName(_current.app)];
+        _note.text = !allowed ? @"Đã tắt bong bóng cho chat này. Bấm chuông để bật lại." : reply ? nil : [NSString stringWithFormat:@"%@ không cho trả lời từ thông báo này. Bấm nút mở app ở góc trên để trả lời.", CHAppName(_current.app)];
     }
     [self layoutOpen];
+    [self placeOlderButton];
     [_table reloadData];
-    [self scrollToEnd];
+    // Đang đọc tin cũ mà chỉ có ảnh hay số tin đổi thì đừng nhảy xuống cuối.
+    NSString *shown = [NSString stringWithFormat:@"%@|%lu", _current.key, (unsigned long)_current.messages.count];
+    if (![shown isEqualToString:_shown]) [self scrollToEnd];
+    _shown = shown;
+}
+
+- (void)placeOlderButton {
+    if (_current.older.count == 0) {
+        _table.tableHeaderView = nil;
+        return;
+    }
+    CGFloat width = _table.bounds.size.width;
+    UIView *box = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, 46)];
+    _olderButton.frame = CGRectMake((width - 150) / 2, 4, 150, 34);
+    [box addSubview:_olderButton];
+    _table.tableHeaderView = box;
+}
+
+- (void)showOlder {
+    NSInteger added = [CHStore.shared loadOlder:_current];
+    if (added == 0) return;
+    [self placeOlderButton];
+    [_table reloadData];
+    [_table layoutIfNeeded];
+    _shown = [NSString stringWithFormat:@"%@|%lu", _current.key, (unsigned long)_current.messages.count];
+    // Giữ mắt ở chỗ đang đọc: tin cũ gần nhất nằm ngay phía trên.
+    [_table scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:added - 1 inSection:0] atScrollPosition:UITableViewScrollPositionTop animated:NO];
 }
 
 - (void)scrollToEnd {
@@ -541,15 +641,22 @@ static UIColor *CHColor(uint32_t rgb) {
 - (void)layoutOpen {
     if (!_open) return;
     CGRect screen = self.screen;
-    CGFloat side = CHPrefs.bubbleSize + 10, top = 104, half = (screen.size.width - 32) / 2;
+    CGFloat top = 60, wide = screen.size.width - 16;
     _dim.frame = screen;
-    _hideAll.frame = CGRectMake(12, 62, half, 36);
-    _closeAll.frame = CGRectMake(20 + half, 62, half, 36);
-    _row.frame = CGRectMake(12, top, screen.size.width - 24, side);
-    CGFloat y = top + side + 10;
+    _tray.frame = CGRectMake(8, top, wide, 140);
+    CGFloat widths[] = {74, 82, 72}, left = 10;
+    for (NSUInteger i = 0; i < _chips.count; i++) {
+        _chips[i].frame = CGRectMake(left, 9, widths[i], 34);
+        left += widths[i] + 6;
+    }
+    _closeAll.frame = CGRectMake(wide - 48, 4, 44, 44);
+    _hideAll.frame = CGRectMake(wide - 92, 4, 44, 44);
+    _row.frame = CGRectMake(0, 52, wide, 84);
+    _empty.frame = _row.frame;
+    CGFloat y = top + 140 + 8;
     CGFloat bottom = _keyboard > 0 ? _keyboard + 8 : 40;
     CGFloat height = MIN(screen.size.height - y - bottom, 520);
-    CGRect frame = CGRectMake(10, y, screen.size.width - 20, MAX(height, 180));
+    CGRect frame = CGRectMake(8, y, wide, MAX(height, 180));
     _card.bounds = CGRectMake(0, 0, frame.size.width, frame.size.height);
     _card.center = CGPointMake(CGRectGetMidX(frame), CGRectGetMidY(frame));
 
@@ -560,8 +667,9 @@ static UIColor *CHColor(uint32_t rgb) {
     _face.frame = CGRectMake(50, 9, 38, 38);
     _closeButton.frame = CGRectMake(width - 48, 6, 44, 44);
     _openButton.frame = CGRectMake(width - 92, 6, 44, 44);
-    _title.frame = CGRectMake(98, 9, width - 98 - 96, 21);
-    _appName.frame = CGRectMake(98, 30, width - 98 - 96, 16);
+    _bell.frame = CGRectMake(width - 136, 6, 44, 44);
+    _title.frame = CGRectMake(98, 9, width - 98 - 138, 21);
+    _appName.frame = CGRectMake(98, 30, width - 98 - 138, 16);
 
     CGFloat input = _field.hidden ? 0 : 60;
     CGFloat note = _note.text.length ? 38 : 0;
@@ -576,14 +684,29 @@ static UIColor *CHColor(uint32_t rgb) {
 
 #pragma mark Nút bấm
 
-- (void)picked:(CHHead *)head {
-    if (head.chat == _current) {
-        [self collapse];
-        return;
-    }
-    _current = head.chat;
+- (void)picked:(CHTile *)tile {
+    if (tile.chat == _current) return;
+    _current = tile.chat;
     _field.text = nil;
     [self reloadCard];
+}
+
+- (void)filterPicked:(UIButton *)chip {
+    _filter = chip.tag;
+    [_row setContentOffset:CGPointMake(-_row.contentInset.left, 0) animated:NO];
+    [self reloadCard];
+}
+
+- (void)toggleBell {
+    if (!_current) return;
+    BOOL allowed = [CHPrefs allowsChat:_current.key group:_current.group];
+    [CHPrefs setRule:!allowed forChat:_current.key];
+    notify_post("com.htpn.chathtpn/rules");
+    [self reloadCard];
+    if (!allowed && ![CHPrefs allowsChat:_current.key group:_current.group]) {
+        _note.text = _current.group ? @"Chat nhóm đang tắt trong Cài đặt > ChatHTPN." : @"Chat cá nhân đang tắt trong Cài đặt > ChatHTPN.";
+        [self layoutOpen];
+    }
 }
 
 - (void)hideEverything {

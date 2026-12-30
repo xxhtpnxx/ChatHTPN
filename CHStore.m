@@ -5,7 +5,7 @@
 #import <objc/runtime.h>
 
 static NSString *const kTestApp = @"com.htpn.chathtpn.test";
-static const NSUInteger kMaxChats = 8, kMaxMessages = 50;
+static const NSUInteger kMaxChats = 12, kMaxMessages = 500;
 
 @implementation CHMessage
 @end
@@ -222,6 +222,15 @@ static void CHDescribe(id request, NSString *app) {
     }
 }
 
+// Tên người ở đầu tin, kiểu thông báo nhóm "Tên: nội dung". nil nếu không giống tên người.
+static NSString *CHNamePrefix(NSString *text) {
+    NSRange colon = [text rangeOfString:@": "];
+    if (colon.location == NSNotFound || colon.location == 0 || colon.location > 40 || NSMaxRange(colon) >= text.length) return nil;
+    NSString *name = [text substringToIndex:colon.location];
+    if ([name rangeOfString:@"[\\n,.!?/]|https?" options:NSRegularExpressionSearch].location != NSNotFound) return nil;
+    return [name componentsSeparatedByString:@" "].count <= 6 ? name : nil;
+}
+
 #pragma mark - Kho
 
 @implementation CHStore {
@@ -290,13 +299,25 @@ static void CHDescribe(id request, NSString *app) {
         chat.title = name;
         chat.avatar = CHInitialsAvatar(name);
     }
-    chat.request = request;
-    if (!hidden) [self findFaceFor:chat request:request];
     CHMessage *message = [CHMessage new];
     message.identifier = identifier;
     message.sender = group ? title : nil;
     message.text = [self textOf:request];
     message.date = date;
+
+    NSString *prefix = hidden || group ? nil : CHNamePrefix(message.text);
+    if (!hidden) [CHPrefs rememberChat:key app:app name:name group:group ? @YES : nil prefix:prefix != nil];
+    NSNumber *known = [CHPrefs groupOfChat:key];
+    chat.group = group || (known ? known.boolValue : [CHPrefs countNamePrefix:key] >= 2);
+    [self splitSender:message in:chat];
+    if (![CHPrefs allowsChat:key group:chat.group] && ![_chats containsObject:chat]) {
+        CHLog(@"Bỏ qua tin từ %@ theo bộ lọc, nhóm=%d", app, chat.group);
+        return;
+    }
+
+    chat.request = request;
+    if (!hidden) [self findFaceFor:chat request:request];
+    if (!hidden) [self save:message of:chat];
     [self add:message to:chat];
 
     @try { CHDescribe(request, app); } @catch (NSException *exception) { CHLog(@"Mô tả lỗi: %@", exception); }
@@ -305,6 +326,132 @@ static void CHDescribe(id request, NSString *app) {
         [found addObject:[NSString stringWithFormat:@"%@(behavior=%ld)", CHString(CHGet(action, @"identifier")) ?: @"?", (long)CHGetInteger(action, @"behavior", -1)]];
     }
     CHLog(@"Tin từ %@, avatar thật=%d, trả lời được=%d, action: %@", app, chat.realAvatar, chat.canReply, [found componentsJoinedByString:@", "]);
+}
+
+// "Minh: ok em" thành người gửi Minh, nội dung "ok em". Chỉ tách khi chắc là nhóm.
+- (void)splitSender:(CHMessage *)message in:(CHChat *)chat {
+    NSString *prefix = chat.group && !message.sender ? CHNamePrefix(message.text) : nil;
+    if (!prefix) return;
+    message.sender = prefix;
+    message.text = [message.text substringFromIndex:[message.text rangeOfString:@": "].location + 2];
+}
+
+#pragma mark Tin cũ
+
+static dispatch_queue_t CHHistoryQueue(void) {
+    static dispatch_queue_t queue;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ queue = dispatch_queue_create("com.htpn.chathtpn.history", DISPATCH_QUEUE_SERIAL); });
+    return queue;
+}
+
+- (void)save:(CHMessage *)message of:(CHChat *)chat {
+    if (!CHPrefs.savesHistory || [chat.app isEqualToString:kTestApp] || ![CHPrefs allowsChat:chat.key group:chat.group]) return;
+    NSMutableDictionary *row = [@{@"x": message.text, @"m": @(message.mine), @"t": @(message.date.timeIntervalSince1970)} mutableCopy];
+    if (message.sender) row[@"s"] = message.sender;
+    NSString *path = CHChatFile(chat.app, chat.title, @".n.json"), *app = chat.app, *name = chat.title;
+    dispatch_async(CHHistoryQueue(), ^{
+        NSMutableArray *rows = CHSavedRows(CHReadJSON(path)).mutableCopy;
+        [rows addObject:row];
+        if (rows.count > CH_MAX_SAVED) [rows removeObjectsInRange:NSMakeRange(0, rows.count - CH_MAX_SAVED)];
+        CHWriteJSON(@{@"app": app, @"name": name, @"messages": rows}, path);
+    });
+}
+
+static NSArray<CHMessage *> *CHLoadRows(NSString *path) {
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSDictionary *row in CHSavedRows(CHReadJSON(path))) {
+        CHMessage *message = [CHMessage new];
+        message.text = row[@"x"];
+        message.sender = row[@"s"];
+        message.mine = [row[@"m"] boolValue];
+        if (row[@"t"]) message.date = [NSDate dateWithTimeIntervalSince1970:[row[@"t"] doubleValue]];
+        [out addObject:message];
+    }
+    return out;
+}
+
+// Cùng một tin có thể vừa đến bằng thông báo vừa đọc được trong app, giờ lệch nhau một chút.
+static BOOL CHSameMessage(CHMessage *a, CHMessage *b) {
+    if (a.mine != b.mine) return NO;
+    if (![a.text isEqualToString:b.text] && ![a.text hasSuffix:[@": " stringByAppendingString:b.text]] && ![b.text hasSuffix:[@": " stringByAppendingString:a.text]]) return NO;
+    return !a.date || !b.date || fabs([a.date timeIntervalSinceDate:b.date]) < 120;
+}
+
+static BOOL CHContains(NSArray<CHMessage *> *list, CHMessage *message) {
+    for (CHMessage *item in list) if (CHSameMessage(item, message)) return YES;
+    return NO;
+}
+
+- (void)prepareOlder:(CHChat *)chat {
+    if (chat.olderLoaded || [chat.app isEqualToString:kTestApp]) return;
+    NSMutableArray<CHMessage *> *all = [NSMutableArray array];
+    BOOL timed = YES;
+    for (CHMessage *message in CHLoadRows(CHChatFile(chat.app, chat.title, @".a.json"))) {
+        if (!message.date) timed = NO;
+        if (!CHContains(chat.messages, message)) [all addObject:message];
+    }
+    NSArray *fromApp = all.copy;
+    for (CHMessage *message in CHLoadRows(CHChatFile(chat.app, chat.title, @".n.json"))) {
+        if (!CHContains(chat.messages, message) && !CHContains(fromApp, message)) [all addObject:message];
+    }
+    if (timed) [all sortWithOptions:NSSortStable usingComparator:^NSComparisonResult(CHMessage *a, CHMessage *b) { return [a.date compare:b.date]; }];
+    chat.older = all;
+}
+
+- (NSInteger)loadOlder:(CHChat *)chat {
+    NSArray *older = chat.older;
+    if (older.count == 0) return 0;
+    NSMutableArray *all = older.mutableCopy;
+    [all addObjectsFromArray:chat.messages];
+    BOOL timed = YES;
+    for (CHMessage *message in all) if (!message.date) timed = NO;
+    // Tin mình trả lời trong app có thể xen giữa các tin đã đến bong bóng.
+    if (timed) [all sortWithOptions:NSSortStable usingComparator:^NSComparisonResult(CHMessage *a, CHMessage *b) { return [a.date compare:b.date]; }];
+    chat.messages = all;
+    chat.older = nil;
+    chat.olderLoaded = YES;
+    return older.count;
+}
+
+- (void)clearHistory {
+    for (CHChat *chat in _chats) chat.older = nil;
+    dispatch_async(CHHistoryQueue(), ^{
+        NSFileManager *files = NSFileManager.defaultManager;
+        int removed = 0;
+        for (NSString *name in [files contentsOfDirectoryAtPath:kCHFolder error:nil]) {
+            if ([name hasSuffix:@".json"]) removed += [files removeItemAtPath:[kCHFolder stringByAppendingPathComponent:name] error:nil];
+        }
+        CHLog(@"Đã xoá %d file tin nhắn", removed);
+    });
+    [self changed:nil];
+}
+
+- (void)readMeta {
+    static BOOL scheduled;
+    if (scheduled) return;
+    scheduled = YES;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), CHHistoryQueue(), ^{
+        dispatch_async(dispatch_get_main_queue(), ^{ scheduled = NO; });
+        NSMutableArray<NSDictionary *> *found = [NSMutableArray array];
+        for (NSString *file in [NSFileManager.defaultManager contentsOfDirectoryAtPath:kCHFolder error:nil]) {
+            if (![file hasSuffix:@".a.json"]) continue;
+            NSString *path = [kCHFolder stringByAppendingPathComponent:file];
+            NSDate *date = [NSFileManager.defaultManager attributesOfItemAtPath:path error:nil].fileModificationDate;
+            if (!date || -date.timeIntervalSinceNow > 600) continue;
+            NSDictionary *root = CHReadJSON(path);
+            if (CHString(root[@"app"]) && CHString(root[@"name"])) [found addObject:root];
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            for (NSDictionary *root in found) {
+                NSNumber *group = [root[@"group"] isKindOfClass:NSNumber.class] ? root[@"group"] : nil;
+                NSString *key = [NSString stringWithFormat:@"%@|%@", root[@"app"], root[@"name"]];
+                if (!group && [CHPrefs groupOfChat:key]) continue;
+                [CHPrefs rememberChat:key app:root[@"app"] name:root[@"name"] group:group prefix:NO];
+                for (CHChat *chat in self->_chats) if (group && [chat.key isEqualToString:key]) chat.group = group.boolValue;
+            }
+        });
+    });
 }
 
 - (void)findFaceFor:(CHChat *)chat request:(id)request {
@@ -339,15 +486,21 @@ static void CHDescribe(id request, NSString *app) {
 }
 
 - (void)reloadFaces {
-    BOOL found = NO;
-    for (CHChat *chat in _chats) {
-        if (chat.realAvatar) continue;
-        UIImage *photo = CHSavedFace(chat.app, chat.title);
-        if (!photo) continue;
-        chat.avatar = photo;
-        chat.realAvatar = found = YES;
-    }
-    if (found) [self changed:nil];
+    // Nhiều ảnh thường về cùng lúc, gộp lại vẽ một lần.
+    static BOOL scheduled;
+    if (scheduled) return;
+    scheduled = YES;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{
+        scheduled = NO;
+        BOOL found = NO;
+        for (CHChat *chat in self->_chats) {
+            UIImage *photo = CHSavedFace(chat.app, chat.title);
+            if (!photo) continue;
+            chat.avatar = photo;
+            chat.realAvatar = found = YES;
+        }
+        if (found) [self changed:nil];
+    });
 }
 
 - (void)add:(CHMessage *)message to:(CHChat *)chat {
@@ -366,6 +519,8 @@ static void CHDescribe(id request, NSString *app) {
     for (CHChat *chat in _chats) for (CHMessage *message in chat.messages) {
         if (![message.identifier isEqualToString:identifier]) continue;
         message.text = [self textOf:request];
+        if (![CHString(CHGet(CHGet(request, @"content"), @"subtitle")) length]) message.sender = nil;
+        [self splitSender:message in:chat];
         if (message == chat.messages.lastObject) chat.request = request;
         [self changed:nil];
         return;
@@ -405,6 +560,7 @@ static void CHDescribe(id request, NSString *app) {
 - (void)dropDisallowed {
     for (CHChat *chat in _chats.copy) {
         if (!CHPrefs.enabled || !([CHPrefs allowsApp:chat.app] || [chat.app isEqualToString:kTestApp])) [_chats removeObject:chat];
+        else if (![chat.app isEqualToString:kTestApp] && ![CHPrefs allowsChat:chat.key group:chat.group]) [_chats removeObject:chat];
     }
     [self changed:nil];
 }
@@ -438,6 +594,7 @@ static void CHDescribe(id request, NSString *app) {
                 message.text = text;
                 message.date = [NSDate date];
                 message.mine = YES;
+                [self save:message of:chat];
                 [self add:message to:chat];
             }
             completion(accepted);

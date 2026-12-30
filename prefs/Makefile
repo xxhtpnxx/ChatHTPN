@@ -5,7 +5,7 @@ THEOS_PACKAGE_SCHEME = rootless
 include $(THEOS)/makefiles/common.mk
 
 BUNDLE_NAME = ChatHTPNPrefs
-ChatHTPNPrefs_FILES = CHRootListController.m
+ChatHTPNPrefs_FILES = CHRootListController.m CHChatListController.m
 ChatHTPNPrefs_CFLAGS = -fobjc-arc
 ChatHTPNPrefs_FRAMEWORKS = UIKit Foundation
 ChatHTPNPrefs_LDFLAGS = -F$(CURDIR)/Frameworks -framework Preferences
