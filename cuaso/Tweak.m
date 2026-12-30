@@ -18,6 +18,11 @@ __attribute__((constructor)) static void WDInit(void) {
         int token;
         notify_register_dispatch("com.htpn.chathtpncuaso/reload", &token, dispatch_get_main_queue(), refresh);
         notify_register_dispatch("com.apple.springboard.lockstate", &token, dispatch_get_main_queue(), refresh);
+        notify_register_dispatch("com.htpn.chathtpncuaso/input", &token, dispatch_get_main_queue(), ^(int input) {
+            uint64_t step = 0;
+            notify_get_state(input, &step);
+            WDLog(@"Ô nhập khi khung nở: %@", step == 100 ? @"vẫn bị che" : [NSString stringWithFormat:@"đã thấy, bước %llu", step]);
+        });
         // Đợi SpringBoard dựng xong màn hình.
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ refresh(0); });
     }

@@ -6,7 +6,10 @@ INSTALL_TARGET_PROCESSES = SpringBoard
 include $(THEOS)/makefiles/common.mk
 
 WD_VERSION := $(shell sed -n 's/^Version: //p' control)
-TWEAK_NAME = ChatHTPNCuaSo
+TWEAK_NAME = ChatHTPNCuaSo ChatHTPNCuaSoApp
+ChatHTPNCuaSoApp_FILES = AppFix.m
+ChatHTPNCuaSoApp_CFLAGS = -fobjc-arc
+ChatHTPNCuaSoApp_FRAMEWORKS = UIKit Foundation
 ChatHTPNCuaSo_FILES = Tweak.m WDUtil.m WDHost.m WDWindow.m
 ChatHTPNCuaSo_CFLAGS = -fobjc-arc -DWD_VERSION='@"$(WD_VERSION)"'
 ChatHTPNCuaSo_FRAMEWORKS = UIKit Foundation CoreGraphics QuartzCore
