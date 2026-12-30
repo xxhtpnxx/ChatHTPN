@@ -82,7 +82,10 @@ __attribute__((constructor)) static void CHInit(void) {
         CHHook(dispatcher, @"modifyNotificationWithRequest:", 1, (IMP)hook_modify, &orig_modify);
         CHHook(dispatcher, @"withdrawNotificationWithRequest:", 1, (IMP)hook_withdraw, &orig_withdraw);
 
-        CHStore.shared.onChange = ^(CHChat *incoming) { [CHBubbles.shared refresh]; };
+        CHStore.shared.onChange = ^(CHChat *incoming) {
+            if (incoming) [CHBubbles.shared reveal];    // có tin mới thì hiện lại dù đang ẩn
+            else [CHBubbles.shared refresh];
+        };
 
         int token;
         dispatch_queue_t main = dispatch_get_main_queue();
@@ -95,6 +98,9 @@ __attribute__((constructor)) static void CHInit(void) {
         });
         notify_register_dispatch(CH_FACE_NOTE, &token, main, ^(int t) {
             CHSafely(^{ [CHStore.shared reloadFaces]; });
+        });
+        notify_register_dispatch("com.htpn.chathtpn/show", &token, main, ^(int t) {
+            CHSafely(^{ [CHBubbles.shared reveal]; });
         });
         notify_register_dispatch("com.htpn.chathtpn/test", &token, main, ^(int t) {
             CHSafely(^{ [CHStore.shared addTestChat]; });

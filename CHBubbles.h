@@ -5,4 +5,5 @@
 + (instancetype)shared;
 - (void)refresh;            // gọi khi dữ liệu, cài đặt hoặc trạng thái khóa đổi
 - (void)collapse;
+- (void)reveal;             // hiện lại sau khi bấm Ẩn tất cả
 @end

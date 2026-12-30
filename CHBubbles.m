@@ -191,8 +191,9 @@ static UIColor *CHColor(uint32_t rgb) {
     UIView *_trash;
     CHHead *_head;
     CGPoint _center, _grab;
-    BOOL _placed, _open, _overTrash, _sending;
+    BOOL _placed, _open, _overTrash, _sending, _hidden;
 
+    UIButton *_hideAll, *_closeAll;
     UIView *_dim, *_card, *_header, *_headerLine, *_inputLine;
     UIScrollView *_row;
     UIImageView *_face;
@@ -276,6 +277,21 @@ static UIColor *CHColor(uint32_t rgb) {
     return button;
 }
 
+- (UIButton *)pillWithTitle:(NSString *)title symbol:(NSString *)symbol action:(SEL)action {
+    UIButtonConfiguration *style = [UIButtonConfiguration filledButtonConfiguration];
+    style.attributedTitle = [[NSAttributedString alloc] initWithString:title
+        attributes:@{NSFontAttributeName: [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold]}];
+    style.image = [UIImage systemImageNamed:symbol withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:12 weight:UIImageSymbolWeightSemibold]];
+    style.imagePadding = 6;
+    style.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+    style.contentInsets = NSDirectionalEdgeInsetsMake(0, 10, 0, 10);
+    style.baseBackgroundColor = [UIColor colorWithWhite:0.12 alpha:0.85];
+    style.baseForegroundColor = UIColor.whiteColor;
+    UIButton *button = [UIButton buttonWithConfiguration:style primaryAction:nil];
+    [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+    return button;
+}
+
 - (void)applyTheme {
     CHTheme theme = CHCurrentTheme();
     _card.overrideUserInterfaceStyle = theme.dark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
@@ -350,7 +366,10 @@ static UIColor *CHColor(uint32_t rgb) {
     _send.layer.cornerRadius = 20;
 
     for (UIView *item in @[_header, _headerLine, _table, _inputLine, _note, _field, _send, _minButton, _face, _title, _appName, _openButton, _closeButton]) [box addSubview:item];
-    for (UIView *item in @[_dim, _row, _card]) {
+    _hideAll = [self pillWithTitle:@"Ẩn tất cả" symbol:@"eye.slash" action:@selector(hideEverything)];
+    _closeAll = [self pillWithTitle:@"Đóng tất cả" symbol:@"xmark" action:@selector(closeEverything)];
+
+    for (UIView *item in @[_dim, _row, _card, _hideAll, _closeAll]) {
         item.hidden = YES;
         [view addSubview:item];
     }
@@ -358,9 +377,14 @@ static UIColor *CHColor(uint32_t rgb) {
 
 #pragma mark Cập nhật
 
+- (void)reveal {
+    _hidden = NO;
+    [self refresh];
+}
+
 - (void)refresh {
     CHStore *store = CHStore.shared;
-    BOOL show = CHPrefs.enabled && store.chats.count > 0 && !CHDeviceLocked();
+    BOOL show = CHPrefs.enabled && store.chats.count > 0 && !CHDeviceLocked() && !_hidden;
     if (!show) {
         if (_open) [self collapse];
         _window.hidden = YES;
@@ -449,14 +473,14 @@ static UIColor *CHColor(uint32_t rgb) {
     _keyboard = 0;
     _current = CHStore.shared.chats.firstObject;
     _head.hidden = YES;
-    _dim.hidden = _row.hidden = _card.hidden = NO;
+    _dim.hidden = _row.hidden = _card.hidden = _hideAll.hidden = _closeAll.hidden = NO;
     _window.frame = self.screen;
     [_window makeKeyWindow];
     [self reloadCard];
-    _card.alpha = _dim.alpha = _row.alpha = 0;
+    _card.alpha = _dim.alpha = _row.alpha = _hideAll.alpha = _closeAll.alpha = 0;
     _card.transform = CGAffineTransformMakeScale(0.92, 0.92);
     [UIView animateWithDuration:0.22 animations:^{
-        self->_card.alpha = self->_dim.alpha = self->_row.alpha = 1;
+        self->_card.alpha = self->_dim.alpha = self->_row.alpha = self->_hideAll.alpha = self->_closeAll.alpha = 1;
         self->_card.transform = CGAffineTransformIdentity;
     }];
 }
@@ -466,7 +490,7 @@ static UIColor *CHColor(uint32_t rgb) {
     _open = NO;
     [_field resignFirstResponder];
     [_window resignKeyWindow];
-    _dim.hidden = _row.hidden = _card.hidden = YES;
+    _dim.hidden = _row.hidden = _card.hidden = _hideAll.hidden = _closeAll.hidden = YES;
     _head.hidden = NO;
     _current = nil;
     _field.text = nil;
@@ -517,8 +541,10 @@ static UIColor *CHColor(uint32_t rgb) {
 - (void)layoutOpen {
     if (!_open) return;
     CGRect screen = self.screen;
-    CGFloat side = CHPrefs.bubbleSize + 10, top = 62;
+    CGFloat side = CHPrefs.bubbleSize + 10, top = 104, half = (screen.size.width - 32) / 2;
     _dim.frame = screen;
+    _hideAll.frame = CGRectMake(12, 62, half, 36);
+    _closeAll.frame = CGRectMake(20 + half, 62, half, 36);
     _row.frame = CGRectMake(12, top, screen.size.width - 24, side);
     CGFloat y = top + side + 10;
     CGFloat bottom = _keyboard > 0 ? _keyboard + 8 : 40;
@@ -558,6 +584,16 @@ static UIColor *CHColor(uint32_t rgb) {
     _current = head.chat;
     _field.text = nil;
     [self reloadCard];
+}
+
+- (void)hideEverything {
+    _hidden = YES;
+    [self collapse];
+}
+
+- (void)closeEverything {
+    [self collapse];
+    [CHStore.shared removeAll];
 }
 
 - (void)openCurrent {

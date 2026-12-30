@@ -15,6 +15,10 @@
     notify_post("com.htpn.chathtpn/test");
 }
 
+- (void)showAgain {
+    notify_post("com.htpn.chathtpn/show");
+}
+
 - (void)shareLog {
     NSURL *url = [NSURL fileURLWithPath:@"/var/mobile/Library/Preferences/ChatHTPN.log"];
     UIViewController *sheet;
